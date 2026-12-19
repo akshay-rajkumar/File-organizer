@@ -1,0 +1,13 @@
+[Unit]
+Description=TidyFlow Smart File Organizer (Watch Mode)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tidyflow watch %h/Downloads
+Restart=on-failure
+RestartSec=5
+Environment=HOME=%h
+
+[Install]
+WantedBy=default.target

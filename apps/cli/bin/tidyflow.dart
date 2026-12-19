@@ -25,22 +25,24 @@ Future<void> main(List<String> arguments) async {
 CommandRunner<int> buildCliRunner({
   StringSink? out,
   StringSink? err,
+  bool? useAnsi,
 }) {
   final stdoutSink = out ?? stdout;
   final stderrSink = err ?? stderr;
+  final ansi = useAnsi ?? (out == null && stdout.hasTerminal);
 
-  final runner = CommandRunner<int>(
+  return CommandRunner<int>(
     'tidyflow',
     'TidyFlow — Local-first, safe smart file organizer (Linux)',
   )
-    ..addCommand(_PlanCommand(stdoutSink, stderrSink))
-    ..addCommand(_RunCommand(stdoutSink, stderrSink))
+    ..addCommand(_InitCommand(stdoutSink))
+    ..addCommand(_ScanCommand(stdoutSink, stderrSink, ansi))
+    ..addCommand(_UndoCommand(stdoutSink, stderrSink, ansi))
     ..addCommand(_WatchCommand(stdoutSink, stderrSink))
-    ..addCommand(_UndoCommand(stdoutSink, stderrSink))
-    ..addCommand(_HistoryCommand(stdoutSink, stderrSink))
-    ..addCommand(_RulesCommand(stdoutSink, stderrSink));
-
-  return runner;
+    ..addCommand(_PlanCommand(stdoutSink, stderrSink, ansi))
+    ..addCommand(_RunCommand(stdoutSink, stderrSink, ansi))
+    ..addCommand(_HistoryCommand(stdoutSink, stderrSink, ansi))
+    ..addCommand(_RulesCommand(stdoutSink));
 }
 
 class _CliContext {
@@ -134,7 +136,7 @@ void _addCommonTargetOptions(dynamic argParser) {
     ..addOption(
       'dir',
       abbr: 'd',
-      help: 'Target directory to organize.',
+      help: 'Target directory to organize (also accepted as positional <dir>).',
     )
     ..addOption(
       'config',
@@ -151,12 +153,13 @@ void _addCommonTargetOptions(dynamic argParser) {
       help: 'Enable local Ollama AI fallback for uncategorized/vague files.',
     )
     ..addOption(
-      'ollama-endpoint',
-      help: 'Override Ollama endpoint (default http://localhost:11434).',
+      'model',
+      abbr: 'm',
+      help: 'Override Ollama model (default qwen3:1.7b).',
     )
     ..addOption(
-      'ollama-model',
-      help: 'Override Ollama model (default qwen3:1.7b).',
+      'ollama-endpoint',
+      help: 'Override Ollama endpoint (default http://localhost:11434).',
     )
     ..addFlag(
       'auto-rename',
@@ -177,33 +180,166 @@ void _addCommonTargetOptions(dynamic argParser) {
 String _resolveTargetDir(Command<int> cmd) {
   final dirOpt = cmd.argResults!['dir'] as String?;
   final rest = cmd.argResults!.rest;
-  final raw = dirOpt ?? (rest.isNotEmpty ? rest.first : null);
+  final raw = (rest.isNotEmpty ? rest.first : null) ?? dirOpt;
   if (raw == null || raw.trim().isEmpty) {
     throw UsageException(
-      'Specify a target directory with --dir <path> or as a positional argument.',
+      'Specify a target directory: tidyflow ${cmd.name} <dir> (or --dir <dir>).',
       cmd.usage,
     );
   }
   return p.canonicalize(raw);
 }
 
+class _InitCommand extends Command<int> {
+  _InitCommand(this.out) {
+    argParser
+      ..addOption('config', abbr: 'c', help: 'Path to rules.yaml.')
+      ..addFlag(
+        'force',
+        abbr: 'f',
+        negatable: false,
+        help: 'Overwrite rules.yaml if it already exists.',
+      );
+  }
+
+  final StringSink out;
+
+  @override
+  String get name => 'init';
+
+  @override
+  String get description =>
+      'Create default ~/.config/tidyflow/rules.yaml if missing.';
+
+  @override
+  Future<int> run() async {
+    final results = argResults!;
+    final xdg = XdgPaths();
+    final path = (results['config'] as String?) ?? xdg.rulesFilePath;
+    final file = File(path);
+
+    if (await file.exists() && !(results['force'] as bool)) {
+      out.writeln('Config already exists at $path');
+      return 0;
+    }
+
+    await file.parent.create(recursive: true);
+    await file.writeAsString(RuleConfig.defaults().toYamlString());
+    out.writeln('Created default config at $path');
+    return 0;
+  }
+}
+
+class _ScanCommand extends Command<int> {
+  _ScanCommand(this.out, this.err, this.ansi) {
+    _addCommonTargetOptions(argParser);
+    argParser
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help: 'Print formatted plan table and exit without moving any files.',
+      )
+      ..addFlag(
+        'notify',
+        defaultsTo: true,
+        help: 'Send Linux desktop notification when finished.',
+      );
+  }
+
+  final StringSink out;
+  final StringSink err;
+  final bool ansi;
+
+  @override
+  String get name => 'scan';
+
+  @override
+  String get description =>
+      'Scan <dir> and organize files (or preview with --dry-run).';
+
+  @override
+  Future<int> run() async {
+    final targetDir = _resolveTargetDir(this);
+    if (!await Directory(targetDir).exists()) {
+      err.writeln('Directory does not exist: $targetDir');
+      return 1;
+    }
+
+    final results = argResults!;
+    final coldDaysRaw = results['cold-archive-days'] as String?;
+    final useAiFlag = results['ai'] as bool;
+    final dryRun = results['dry-run'] as bool;
+    final asJson = results['json'] as bool;
+
+    final ctx = await _createContext(
+      configPath: results['config'] as String?,
+      dataDirOverride: results['data-dir'] as String?,
+      enableAi: useAiFlag,
+      ollamaEndpoint: results['ollama-endpoint'] as String?,
+      ollamaModel: results['model'] as String?,
+      autoRename: (results['auto-rename'] as bool) ? true : null,
+      coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
+      withNotifier: !dryRun && (results['notify'] as bool),
+    );
+
+    final plan = await ctx.planner.buildPlan(
+      targetDir,
+      useAi: useAiFlag || ctx.config.aiConfig.enabled,
+    );
+
+    if (dryRun) {
+      if (asJson) {
+        out.writeln(const JsonEncoder.withIndent('  ').convert(plan.toJson()));
+      } else {
+        _printPlanTable(out, plan, ansi: ansi);
+        out.writeln('\nDry run complete. No files were moved.');
+      }
+      return 0;
+    }
+
+    if (plan.actionableOperations.isEmpty) {
+      if (asJson) {
+        out.writeln(const JsonEncoder.withIndent('  ').convert(plan.toJson()));
+      } else {
+        _printPlanTable(out, plan, ansi: ansi);
+        out.writeln('\nNothing to organize in $targetDir.');
+      }
+      return 0;
+    }
+
+    final batch = await ctx.executor.execute(plan);
+    if (asJson) {
+      out.writeln(const JsonEncoder.withIndent('  ').convert(batch.toJson()));
+    } else {
+      _printPlanTable(out, plan, ansi: ansi);
+      out.writeln('');
+      out.writeln(
+        'Summary: ${batch.successCount} moved, ${batch.failureCount} failed, ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped.',
+      );
+      out.writeln('Batch ID (for undo): ${batch.batchId}');
+      for (final move in batch.moves.where((m) => !m.succeeded)) {
+        err.writeln('  FAILED ${move.sourcePath}: ${move.errorMessage}');
+      }
+    }
+    return batch.failureCount > 0 ? 1 : 0;
+  }
+}
+
 class _PlanCommand extends Command<int> {
-  _PlanCommand(this.out, this.err) {
+  _PlanCommand(this.out, this.err, this.ansi) {
     _addCommonTargetOptions(argParser);
   }
 
   final StringSink out;
   final StringSink err;
+  final bool ansi;
 
   @override
   String get name => 'plan';
 
   @override
-  List<String> get aliases => const ['scan'];
-
-  @override
   String get description =>
-      'Scan a directory and print a dry-run execution plan without moving files.';
+      'Preview a dry-run execution plan table without moving files.';
 
   @override
   Future<int> run() async {
@@ -220,7 +356,7 @@ class _PlanCommand extends Command<int> {
       dataDirOverride: results['data-dir'] as String?,
       enableAi: results['ai'] as bool,
       ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['ollama-model'] as String?,
+      ollamaModel: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
     );
@@ -235,13 +371,13 @@ class _PlanCommand extends Command<int> {
       return 0;
     }
 
-    _printPlan(out, plan);
+    _printPlanTable(out, plan, ansi: ansi);
     return 0;
   }
 }
 
 class _RunCommand extends Command<int> {
-  _RunCommand(this.out, this.err) {
+  _RunCommand(this.out, this.err, this.ansi) {
     _addCommonTargetOptions(argParser);
     argParser
       ..addFlag(
@@ -264,6 +400,7 @@ class _RunCommand extends Command<int> {
 
   final StringSink out;
   final StringSink err;
+  final bool ansi;
 
   @override
   String get name => 'run';
@@ -289,7 +426,7 @@ class _RunCommand extends Command<int> {
       dataDirOverride: results['data-dir'] as String?,
       enableAi: results['ai'] as bool,
       ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['ollama-model'] as String?,
+      ollamaModel: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
       withNotifier: results['notify'] as bool,
@@ -307,7 +444,7 @@ class _RunCommand extends Command<int> {
       if (asJson) {
         out.writeln(const JsonEncoder.withIndent('  ').convert(plan.toJson()));
       } else {
-        _printPlan(out, plan);
+        _printPlanTable(out, plan, ansi: ansi);
         out.writeln('\nDry run complete. No files were moved.');
       }
       return 0;
@@ -323,7 +460,7 @@ class _RunCommand extends Command<int> {
     }
 
     if (!(results['yes'] as bool)) {
-      _printPlan(out, plan);
+      _printPlanTable(out, plan, ansi: ansi);
       stdout.write('\nProceed with ${plan.actionableOperations.length} move(s)? [y/N]: ');
       final answer = stdin.readLineSync()?.trim().toLowerCase();
       if (answer != 'y' && answer != 'yes') {
@@ -364,7 +501,7 @@ class _WatchCommand extends Command<int> {
   String get name => 'watch';
 
   @override
-  String get description => 'Watch a directory and automatically organize stable files.';
+  String get description => 'Watch <dir> and automatically organize stable files.';
 
   @override
   Future<int> run() async {
@@ -381,7 +518,7 @@ class _WatchCommand extends Command<int> {
       dataDirOverride: results['data-dir'] as String?,
       enableAi: results['ai'] as bool,
       ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['ollama-model'] as String?,
+      ollamaModel: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
       withNotifier: results['notify'] as bool,
@@ -426,21 +563,29 @@ class _WatchCommand extends Command<int> {
 }
 
 class _UndoCommand extends Command<int> {
-  _UndoCommand(this.out, this.err) {
+  _UndoCommand(this.out, this.err, this.ansi) {
     argParser
       ..addOption('batch', abbr: 'b', help: 'Specific batch ID to undo.')
+      ..addFlag(
+        'list',
+        abbr: 'l',
+        negatable: false,
+        help: 'Show recent batches with timestamps and move counts.',
+      )
       ..addOption('data-dir', help: 'Override TidyFlow state/history directory.')
       ..addFlag('json', negatable: false, help: 'Output JSON.');
   }
 
   final StringSink out;
   final StringSink err;
+  final bool ansi;
 
   @override
   String get name => 'undo';
 
   @override
-  String get description => 'Undo the last organized batch (or a specific --batch).';
+  String get description =>
+      'Undo the most recent batch, a specific --batch, or --list recent batches.';
 
   @override
   Future<int> run() async {
@@ -451,6 +596,19 @@ class _UndoCommand extends Command<int> {
       dataDirectory: (results['data-dir'] as String?) ?? xdg.historyDir,
       fs: fs,
     );
+
+    if (results['list'] as bool) {
+      final entries = await history.listIndex();
+      if (results['json'] as bool) {
+        out.writeln(
+          const JsonEncoder.withIndent('  ')
+              .convert(entries.map((e) => e.toJson()).toList()),
+        );
+        return 0;
+      }
+      _printHistoryTable(out, entries, ansi: ansi);
+      return 0;
+    }
 
     final batchId = results['batch'] as String?;
     final BatchLog? undoLog = batchId != null
@@ -477,7 +635,7 @@ class _UndoCommand extends Command<int> {
 }
 
 class _HistoryCommand extends Command<int> {
-  _HistoryCommand(this.out, this.err) {
+  _HistoryCommand(this.out, this.err, this.ansi) {
     argParser
       ..addOption('data-dir', help: 'Override TidyFlow state/history directory.')
       ..addFlag('json', negatable: false, help: 'Output JSON.');
@@ -485,6 +643,7 @@ class _HistoryCommand extends Command<int> {
 
   final StringSink out;
   final StringSink err;
+  final bool ansi;
 
   @override
   String get name => 'history';
@@ -511,23 +670,13 @@ class _HistoryCommand extends Command<int> {
       return 0;
     }
 
-    if (entries.isEmpty) {
-      out.writeln('No batch history recorded.');
-      return 0;
-    }
-
-    for (final entry in entries) {
-      final status = entry.undone ? 'UNDONE' : 'ACTIVE';
-      out.writeln(
-        '${entry.batchId} | $status | ${entry.executedAt.toLocal()} | ${entry.moveCount} file(s) | ${entry.targetDirectory}',
-      );
-    }
+    _printHistoryTable(out, entries, ansi: ansi);
     return 0;
   }
 }
 
 class _RulesCommand extends Command<int> {
-  _RulesCommand(this.out, this.err) {
+  _RulesCommand(this.out) {
     argParser
       ..addOption('config', abbr: 'c', help: 'Path to rules.yaml.')
       ..addFlag('init', negatable: false, help: 'Write default rules.yaml to config path.')
@@ -535,7 +684,6 @@ class _RulesCommand extends Command<int> {
   }
 
   final StringSink out;
-  final StringSink err;
 
   @override
   String get name => 'rules';
@@ -571,24 +719,123 @@ class _RulesCommand extends Command<int> {
   }
 }
 
-void _printPlan(StringSink out, ExecutionPlan plan) {
-  out.writeln('Plan ${plan.planId} for ${plan.targetDirectory}');
-  out.writeln(
-    'Summary: ${plan.moveCount} move(s), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped',
-  );
+void _printPlanTable(
+  StringSink out,
+  ExecutionPlan plan, {
+  required bool ansi,
+}) {
+  out.writeln('Plan ${plan.planId} — ${plan.targetDirectory}');
+  if (plan.operations.isEmpty) {
+    out.writeln('No top-level files found.');
+    return;
+  }
+
+  final rows = <List<String>>[
+    ['File', 'Action', 'Destination', 'Reason'],
+  ];
+
   for (final op in plan.operations) {
-    final tag = switch (op.action) {
-      OperationAction.move => 'MOVE',
-      OperationAction.moveDuplicate => 'DUPE',
-      OperationAction.archive => 'ARCH',
+    final file = p.basename(op.sourcePath);
+    final actionTag = switch (op.action) {
+      OperationAction.move => op.usedAi ? 'MOVE [AI]' : 'MOVE',
+      OperationAction.moveDuplicate => 'DUPLICATE',
+      OperationAction.archive => 'ARCHIVE',
       OperationAction.skip => 'SKIP',
     };
-    final aiTag = op.usedAi ? ' [AI]' : '';
-    if (op.action == OperationAction.skip) {
-      out.writeln('  [$tag] ${p.basename(op.sourcePath)} — ${op.reason}');
-    } else {
-      final relDest = p.relative(op.destinationPath, from: plan.targetDirectory);
-      out.writeln('  [$tag]$aiTag ${p.basename(op.sourcePath)} -> $relDest (${op.reason})');
+    final dest = op.action == OperationAction.skip
+        ? '-'
+        : p.relative(op.destinationPath, from: plan.targetDirectory);
+    rows.add([file, actionTag, dest, op.reason]);
+  }
+
+  _writeAnsiTable(
+    out,
+    rows,
+    ansi: ansi,
+    columnColorizer: (col, text) {
+      if (!ansi || col != 1) return text;
+      if (text.startsWith('MOVE')) return '\x1B[32m$text\x1B[0m';
+      if (text == 'DUPLICATE') return '\x1B[33m$text\x1B[0m';
+      if (text == 'ARCHIVE') return '\x1B[36m$text\x1B[0m';
+      if (text == 'SKIP') return '\x1B[90m$text\x1B[0m';
+      return text;
+    },
+  );
+  out.writeln(
+    'Totals: ${plan.moveCount} move(s) (${plan.archiveCount} archive), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped',
+  );
+}
+
+void _printHistoryTable(
+  StringSink out,
+  List<HistoryIndexEntry> entries, {
+  required bool ansi,
+}) {
+  if (entries.isEmpty) {
+    out.writeln('No batch history recorded.');
+    return;
+  }
+
+  final rows = <List<String>>[
+    ['Batch ID', 'Status', 'Timestamp', 'Moves', 'Target Directory'],
+  ];
+  for (final entry in entries) {
+    rows.add([
+      entry.batchId,
+      entry.undone ? 'UNDONE' : 'ACTIVE',
+      entry.executedAt.toLocal().toString().split('.').first,
+      '${entry.moveCount}',
+      entry.targetDirectory,
+    ]);
+  }
+
+  _writeAnsiTable(
+    out,
+    rows,
+    ansi: ansi,
+    columnColorizer: (col, text) {
+      if (!ansi || col != 1) return text;
+      return text == 'ACTIVE' ? '\x1B[32m$text\x1B[0m' : '\x1B[90m$text\x1B[0m';
+    },
+  );
+}
+
+void _writeAnsiTable(
+  StringSink out,
+  List<List<String>> rows, {
+  required bool ansi,
+  String Function(int colIndex, String cell)? columnColorizer,
+}) {
+  final colCount = rows.first.length;
+  final widths = List<int>.filled(colCount, 0);
+  for (final row in rows) {
+    for (var i = 0; i < colCount; i++) {
+      if (row[i].length > widths[i]) {
+        widths[i] = row[i].length;
+      }
     }
+  }
+
+  String formatRow(List<String> row, {bool isHeader = false}) {
+    final parts = <String>[];
+    for (var i = 0; i < colCount; i++) {
+      final padded = row[i].padRight(widths[i]);
+      if (isHeader) {
+        parts.add(ansi ? '\x1B[1m$padded\x1B[0m' : padded);
+      } else if (columnColorizer != null) {
+        final colored = columnColorizer(i, row[i]);
+        final extraPad = ' ' * (widths[i] - row[i].length);
+        parts.add('$colored$extraPad');
+      } else {
+        parts.add(padded);
+      }
+    }
+    return parts.join(' | ');
+  }
+
+  out.writeln(formatRow(rows.first, isHeader: true));
+  out.writeln(widths.map((w) => '-' * w).join('-+-'));
+  for (var r = 1; r < rows.length; r++) {
+    out.writeln(formatRow(rows[r]));
   }
 }

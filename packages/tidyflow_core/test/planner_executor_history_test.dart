@@ -100,5 +100,41 @@ void main() {
       // Second undoLast returns null because latest batch was already undone
       expect(await history.undoLast(), isNull);
     });
+
+    test('Cross-batch undo restores batches independently and preserves non-empty directories', () async {
+      final fs = InMemoryFileSystemAdapter();
+      final dataDir = await Directory.systemTemp.createTemp('tidyflow_cross_');
+      addTearDown(() => dataDir.delete(recursive: true));
+
+      final modified = DateTime.utc(2026, 12, 10);
+      final now = DateTime.utc(2026, 12, 19);
+      final planner = Planner(fs: fs, config: RuleConfig.defaults());
+      final history = HistoryStore(dataDirectory: dataDir.path, fs: fs);
+      final executor = Executor(fs: fs, historyStore: history);
+
+      // Batch 1 moves first.txt -> Documents/first.txt (creates Documents/)
+      fs.putFile('/sandbox/first.txt', utf8.encode('1'), modifiedAt: modified);
+      final plan1 = await planner.buildPlan('/sandbox', now: now);
+      final batch1 = await executor.execute(plan1);
+      expect(batch1.createdDirectories, ['/sandbox/Documents']);
+
+      // Batch 2 moves second.txt -> Documents/second.txt (Documents already exists)
+      fs.putFile('/sandbox/second.txt', utf8.encode('2'), modifiedAt: modified);
+      final plan2 = await planner.buildPlan('/sandbox', now: now);
+      final batch2 = await executor.execute(plan2);
+      expect(batch2.createdDirectories, isEmpty);
+
+      // Undo Batch 1 first -> Documents/ must NOT be deleted because second.txt is still inside
+      await history.undoBatch(batch1.batchId);
+      expect(await fs.exists('/sandbox/first.txt'), isTrue);
+      expect(await fs.exists('/sandbox/Documents'), isTrue);
+      expect(await fs.exists('/sandbox/Documents/second.txt'), isTrue);
+
+      // Undo remaining active batch (Batch 2) via undoLast()
+      final undo2 = await history.undoLast();
+      expect(undo2, isNotNull);
+      expect(await fs.exists('/sandbox/second.txt'), isTrue);
+      expect(await fs.exists('/sandbox/Documents/second.txt'), isFalse);
+    });
   });
 }

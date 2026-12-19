@@ -186,5 +186,34 @@ void main() {
       expect(called, isFalse);
       expect(result.category, 'Documents');
     });
+
+    test('Tier 3 malformed Ollama JSON falls back cleanly without crashing', () async {
+      final fs = InMemoryFileSystemAdapter();
+      fs.putFile('/tmp/tidyflow_sandbox/document(1).pdf', utf8.encode('binary'));
+
+      final client = MockClient((_) async {
+        return http.Response('{"response": "not-valid-json{{{"}', 200);
+      });
+
+      final engine = RuleEngine(
+        aiClassifier: AiClassifier(fs: fs, httpClient: client),
+      );
+      final config = RuleConfig.defaults(
+        aiConfig: const AiConfig(enabled: true),
+      );
+      final entry = FileEntry(
+        path: '/tmp/tidyflow_sandbox/document(1).pdf',
+        name: 'document(1).pdf',
+        extension: 'pdf',
+        sizeBytes: 6,
+        modifiedAt: DateTime.utc(2026, 12, 1),
+        isSymlink: false,
+        isHidden: false,
+      );
+
+      final result = await engine.classify(entry, config, useAi: true);
+      expect(result.usedAi, isFalse);
+      expect(result.category, 'Documents');
+    });
   });
 }

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:tidyflow_core/tidyflow_core.dart';
@@ -14,8 +16,8 @@ class _NoopNotifier implements NotifierPort {
 }
 
 void main() {
-  testWidgets('TidyFlow desktop scans sandbox, executes move, and undoes in History tab', (tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
+  testWidgets('TidyFlow desktop 4-tab workflow: Organize, Watch Mode, History & Undo, Rules & AI', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -51,7 +53,10 @@ void main() {
         notifier: _NoopNotifier(),
         xdgPaths: xdg,
         initialTargetDirectory: sandbox.path,
+        httpClient: MockClient((_) async => http.Response('{"models":[]}', 200)),
+        autoCheckOllama: false,
       );
+      await controller.checkOllamaStatus();
     });
 
     addTearDown(() async {
@@ -65,14 +70,16 @@ void main() {
     await tester.pumpWidget(TidyFlowApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('Scan (Dry Run)'), findsOneWidget);
+    // Organize tab
+    expect(find.text('Scan / Preview (Dry Run)'), findsOneWidget);
+    expect(find.text('Ollama: Online'), findsOneWidget);
 
     await tester.runAsync(() => controller.scan());
     await tester.pumpAndSettle();
 
     expect(find.text('acme_invoice.pdf'), findsOneWidget);
     expect(find.text('Finance'), findsOneWidget);
-    expect(find.text('Organize (1)'), findsOneWidget);
+    expect(find.text('Apply Selected Moves (1)'), findsOneWidget);
 
     await tester.runAsync(() => controller.executeSelected());
     await tester.pumpAndSettle();
@@ -82,10 +89,16 @@ void main() {
       isTrue,
     );
 
-    await tester.tap(find.text('History'));
+    // Watch Mode tab
+    await tester.tap(find.text('Watch Mode'));
     await tester.pumpAndSettle();
+    expect(find.text('Start Watcher'), findsOneWidget);
 
+    // History & Undo tab
+    await tester.tap(find.text('History & Undo'));
+    await tester.pumpAndSettle();
     expect(find.text('Undo Last Batch'), findsOneWidget);
+
     await tester.runAsync(() => controller.undoLast());
     await tester.pumpAndSettle();
 
@@ -94,5 +107,18 @@ void main() {
       Directory(p.join(sandbox.path, 'Finance')).existsSync(),
       isFalse,
     );
+
+    // Rules & AI tab
+    await tester.tap(find.text('Rules & AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('Extension Category Mappings'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Keyword Regex Rules (Tier 1)'),
+      300,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ).last,
+    );
+    expect(find.text('Keyword Regex Rules (Tier 1)'), findsOneWidget);
   });
 }

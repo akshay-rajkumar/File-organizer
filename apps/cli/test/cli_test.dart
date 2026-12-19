@@ -10,21 +10,32 @@ void main() {
   group('tidyflow CLI', () {
     late Directory sandbox;
     late Directory dataDir;
+    late Directory configDir;
 
     setUp(() async {
       final suffix = DateTime.now().microsecondsSinceEpoch;
       sandbox = Directory('/tmp/tidyflow_sandbox/cli_test_$suffix');
       dataDir = Directory('/tmp/tidyflow_sandbox/cli_data_$suffix');
+      configDir = Directory('/tmp/tidyflow_sandbox/cli_cfg_$suffix');
       await sandbox.create(recursive: true);
       await dataDir.create(recursive: true);
+      await configDir.create(recursive: true);
     });
 
     tearDown(() async {
       if (await sandbox.exists()) await sandbox.delete(recursive: true);
       if (await dataDir.exists()) await dataDir.delete(recursive: true);
+      if (await configDir.exists()) await configDir.delete(recursive: true);
     });
 
-    test('plan, run --yes, history, and undo work end-to-end in sandbox', () async {
+    test('init, scan --dry-run, scan, undo --list, and undo work end-to-end', () async {
+      final rulesPath = p.join(configDir.path, 'rules.yaml');
+      final initOut = StringBuffer();
+      final initExit = await buildCliRunner(out: initOut, err: StringBuffer())
+          .run(['init', '--config', rulesPath]);
+      expect(initExit, 0);
+      expect(await File(rulesPath).exists(), isTrue);
+
       final invoice = File(p.join(sandbox.path, 'march_invoice.pdf'));
       final photo = File(p.join(sandbox.path, 'vacation.png'));
       final tempFile = File(p.join(sandbox.path, 'video.crdownload'));
@@ -32,63 +43,62 @@ void main() {
       await photo.writeAsString('png bytes');
       await tempFile.writeAsString('downloading');
 
-      // Backdate modified time past default 5s safety age
       final oldTime = DateTime.now().subtract(const Duration(minutes: 5));
       await invoice.setLastModified(oldTime);
       await photo.setLastModified(oldTime);
       await tempFile.setLastModified(oldTime);
 
-      // 1. Dry-run plan --json
-      final planOut = StringBuffer();
-      final planErr = StringBuffer();
-      final runner = buildCliRunner(out: planOut, err: planErr);
-      final planExit = await runner.run([
-        'plan',
-        '--dir',
+      // 1. scan --dry-run prints formatted table and does not move files
+      final dryOut = StringBuffer();
+      final dryExit = await buildCliRunner(out: dryOut, err: StringBuffer()).run([
+        'scan',
         sandbox.path,
+        '--dry-run',
+        '--config',
+        rulesPath,
         '--data-dir',
         dataDir.path,
-        '--json',
       ]);
-      expect(planExit, 0);
-      final planJson = jsonDecode(planOut.toString()) as Map<String, dynamic>;
-      expect((planJson['operations'] as List).length, 3);
+      expect(dryExit, 0);
+      expect(dryOut.toString(), contains('File'));
+      expect(dryOut.toString(), contains('Action'));
+      expect(dryOut.toString(), contains('Destination'));
+      expect(dryOut.toString(), contains('Reason'));
       expect(await invoice.exists(), isTrue);
 
-      // 2. Run --yes --no-notify
-      final runOut = StringBuffer();
-      final runRunner = buildCliRunner(out: runOut, err: StringBuffer());
-      final runExit = await runRunner.run([
-        'run',
-        '--dir',
+      // 2. scan (execute) moves files and records batch
+      final scanOut = StringBuffer();
+      final scanExit = await buildCliRunner(out: scanOut, err: StringBuffer()).run([
+        'scan',
         sandbox.path,
+        '--config',
+        rulesPath,
         '--data-dir',
         dataDir.path,
-        '--yes',
         '--no-notify',
       ]);
-      expect(runExit, 0);
+      expect(scanExit, 0);
+      expect(scanOut.toString(), contains('Batch ID (for undo):'));
       expect(await File(p.join(sandbox.path, 'Finance', 'march_invoice.pdf')).exists(), isTrue);
       expect(await File(p.join(sandbox.path, 'Images', 'vacation.png')).exists(), isTrue);
       expect(await tempFile.exists(), isTrue);
 
-      // 3. History
-      final histOut = StringBuffer();
-      final histRunner = buildCliRunner(out: histOut, err: StringBuffer());
-      final histExit = await histRunner.run([
-        'history',
+      // 3. undo --list
+      final listOut = StringBuffer();
+      final listExit = await buildCliRunner(out: listOut, err: StringBuffer()).run([
+        'undo',
+        '--list',
         '--data-dir',
         dataDir.path,
         '--json',
       ]);
-      expect(histExit, 0);
-      final histList = jsonDecode(histOut.toString()) as List;
+      expect(listExit, 0);
+      final histList = jsonDecode(listOut.toString()) as List;
       expect(histList.length, 1);
 
-      // 4. Undo
+      // 4. undo restores exact initial state
       final undoOut = StringBuffer();
-      final undoRunner = buildCliRunner(out: undoOut, err: StringBuffer());
-      final undoExit = await undoRunner.run([
+      final undoExit = await buildCliRunner(out: undoOut, err: StringBuffer()).run([
         'undo',
         '--data-dir',
         dataDir.path,
