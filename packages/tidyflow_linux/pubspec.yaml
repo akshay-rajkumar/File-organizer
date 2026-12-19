@@ -1,0 +1,16 @@
+name: tidyflow_linux
+description: Linux POSIX, XDG, and notify-send adapters for TidyFlow.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  path: ^1.9.0
+  tidyflow_core:
+    path: ../tidyflow_core
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

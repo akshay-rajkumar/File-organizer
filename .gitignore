@@ -1,0 +1,21 @@
+# Dart & Flutter tooling
+.dart_tool/
+.packages
+pubspec.lock
+build/
+.flutter-plugins-dependencies
+
+# Flutter Linux ephemeral generated files
+apps/desktop/linux/flutter/ephemeral/
+
+# IDE & OS files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# Compiled binaries
+apps/cli/build/
+apps/desktop/build/

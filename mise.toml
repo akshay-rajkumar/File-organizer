@@ -1,0 +1,4 @@
+[tools]
+flutter = "3.50.3"
+ninja = "1.13.2"
+clang = "22.1.8"

@@ -1,0 +1,16 @@
+export 'engine/ai_classifier.dart';
+export 'engine/duplicate_detector.dart';
+export 'engine/executor.dart';
+export 'engine/folder_watcher.dart';
+export 'engine/history_store.dart';
+export 'engine/planner.dart';
+export 'engine/rule_engine.dart';
+export 'engine/safety_guard.dart';
+export 'models/ai_suggestion.dart';
+export 'models/batch_log.dart';
+export 'models/execution_plan.dart';
+export 'models/file_entry.dart';
+export 'models/move_operation.dart';
+export 'models/rule_config.dart';
+export 'ports/file_system_adapter.dart';
+export 'ports/notifier_port.dart';

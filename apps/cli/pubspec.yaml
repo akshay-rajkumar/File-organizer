@@ -1,0 +1,22 @@
+name: tidyflow_cli
+description: Standalone Dart CLI for TidyFlow smart file organizer.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  args: ^2.6.0
+  path: ^1.9.0
+  tidyflow_core:
+    path: ../../packages/tidyflow_core
+  tidyflow_linux:
+    path: ../../packages/tidyflow_linux
+
+executables:
+  tidyflow: tidyflow
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
