@@ -9,15 +9,18 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
-  file_picker: ^10.0.0
+  cupertino_icons: ^1.0.8
+  cupertino_ui: ^1.1.0
+  file_picker: ^12.3.0
+  flutter_secure_storage: ^11.2.0
   http: ^1.2.2
+  liquid_glass_widgets: ^1.31.0
+  material_ui: ^1.1.0
   path: ^1.9.0
   tidyflow_core:
     path: ../../packages/tidyflow_core
   tidyflow_linux:
     path: ../../packages/tidyflow_linux
-  tray_manager: ^0.5.0
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +29,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

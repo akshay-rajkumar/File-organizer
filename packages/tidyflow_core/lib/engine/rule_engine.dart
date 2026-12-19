@@ -132,7 +132,7 @@ class RuleEngine {
           category: suggestion.category,
           targetFilename: finalFilename,
           reason:
-              'AI classification (${config.aiConfig.model}, confidence ${suggestion.confidence.toStringAsFixed(2)})',
+              'AI classification (${config.aiConfig.provider.shortLabel} · ${config.aiConfig.model}, confidence ${suggestion.confidence.toStringAsFixed(2)})',
           usedAi: true,
         );
       }

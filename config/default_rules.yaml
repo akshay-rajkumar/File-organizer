@@ -105,7 +105,9 @@ keyword_rules:
 
 ai_config:
   enabled: false
+  provider: "ollama"
   endpoint: "http://localhost:11434"
   model: "qwen3:1.7b"
   allow_auto_rename: false
-  timeout_ms: 8000
+  send_file_snippets_to_cloud: false
+  timeout_ms: 10000

@@ -41,9 +41,11 @@ keyword_rules:
     priority: 100
 ai_config:
   enabled: true
-  endpoint: "http://localhost:11434"
-  model: "qwen3:1.7b"
+  provider: "gemini"
+  endpoint: "https://generativelanguage.googleapis.com/v1beta/openai"
+  model: "gemini-3.5-flash-lite"
   allow_auto_rename: true
+  send_file_snippets_to_cloud: false
   timeout_ms: 5000
 ''';
       final config = RuleConfig.fromYaml(yaml);
@@ -56,12 +58,39 @@ ai_config:
       expect(config.keywordRules.single.targetCategory, 'Finance');
       expect(config.keywordRules.single.priority, 100);
       expect(config.aiConfig.enabled, isTrue);
+      expect(config.aiConfig.provider, AiProvider.gemini);
+      expect(config.aiConfig.model, 'gemini-3.5-flash-lite');
       expect(config.aiConfig.allowAutoRename, isTrue);
+      expect(config.aiConfig.sendFileSnippetsToCloud, isFalse);
       expect(config.aiConfig.timeoutMs, 5000);
 
       final fromRoundTripYaml = RuleConfig.fromYaml(config.toYamlString());
       expect(fromRoundTripYaml.coldArchiveDays, 90);
       expect(fromRoundTripYaml.aiConfig, config.aiConfig);
+    });
+
+    test('RuleConfig never stores or exports API keys in JSON or YAML', () {
+      const secretToken = 'sk-test-super-secret-token-999';
+      final config = RuleConfig.fromJson({
+        'extensionCategories': {'Documents': ['pdf']},
+        'keywordRules': const [],
+        'aiConfig': {
+          'enabled': true,
+          'provider': 'openai',
+          'apiKey': secretToken,
+          'api_key': secretToken,
+        },
+      });
+
+      final jsonStr = jsonEncode(config.toJson());
+      final yamlStr = config.toYamlString();
+      expect(jsonStr, isNot(contains(secretToken)));
+      expect(jsonStr, isNot(contains('apiKey')));
+      expect(yamlStr, isNot(contains(secretToken)));
+      expect(yamlStr, isNot(contains('api_key')));
+      expect(config.aiConfig.provider, AiProvider.openai);
+      expect(config.aiConfig.endpoint, AiProvider.openai.defaultEndpoint);
+      expect(config.aiConfig.model, AiProvider.openai.defaultModel);
     });
 
     test('ExecutionPlan computes summary counts accurately', () {

@@ -1,9 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
+import 'package:tidyflow_cli/env_secret_store.dart';
 import 'package:tidyflow_core/tidyflow_core.dart';
 import 'package:tidyflow_linux/tidyflow_linux.dart';
 
@@ -38,7 +38,6 @@ CommandRunner<int> buildCliRunner({
     ..addCommand(_InitCommand(stdoutSink))
     ..addCommand(_ScanCommand(stdoutSink, stderrSink, ansi))
     ..addCommand(_UndoCommand(stdoutSink, stderrSink, ansi))
-    ..addCommand(_WatchCommand(stdoutSink, stderrSink))
     ..addCommand(_PlanCommand(stdoutSink, stderrSink, ansi))
     ..addCommand(_RunCommand(stdoutSink, stderrSink, ansi))
     ..addCommand(_HistoryCommand(stdoutSink, stderrSink, ansi))
@@ -69,11 +68,14 @@ Future<_CliContext> _createContext({
   String? configPath,
   String? dataDirOverride,
   bool enableAi = false,
-  String? ollamaEndpoint,
-  String? ollamaModel,
+  AiProvider? provider,
+  String? endpoint,
+  String? model,
   bool? autoRename,
+  bool? sendSnippetsToCloud,
   int? coldArchiveDays,
   bool withNotifier = false,
+  SecretStorePort? secretStore,
 }) async {
   final xdg = XdgPaths();
   final fs = LinuxFileSystemAdapter();
@@ -88,11 +90,27 @@ Future<_CliContext> _createContext({
     baseConfig = RuleConfig.defaults();
   }
 
+  final effectiveProvider = provider ?? baseConfig.aiConfig.provider;
+  final providerChanged =
+      provider != null && provider != baseConfig.aiConfig.provider;
+
+  final resolvedEndpoint = endpoint ??
+      (providerChanged
+          ? effectiveProvider.defaultEndpoint
+          : baseConfig.aiConfig.endpoint);
+  final resolvedModel = model ??
+      (providerChanged
+          ? effectiveProvider.defaultModel
+          : baseConfig.aiConfig.model);
+
   final aiConfig = baseConfig.aiConfig.copyWith(
     enabled: enableAi ? true : baseConfig.aiConfig.enabled,
-    endpoint: ollamaEndpoint ?? baseConfig.aiConfig.endpoint,
-    model: ollamaModel ?? baseConfig.aiConfig.model,
+    provider: effectiveProvider,
+    endpoint: resolvedEndpoint,
+    model: resolvedModel,
     allowAutoRename: autoRename ?? baseConfig.aiConfig.allowAutoRename,
+    sendFileSnippetsToCloud:
+        sendSnippetsToCloud ?? baseConfig.aiConfig.sendFileSnippetsToCloud,
   );
 
   final effectiveConfig = baseConfig.copyWith(
@@ -102,6 +120,7 @@ Future<_CliContext> _createContext({
 
   final aiClassifier = AiClassifier(
     fs: fs,
+    secretStore: secretStore ?? EnvSecretStore(),
     cacheFilePath: p.join(
       dataDirOverride ?? xdg.dataDir,
       'ai_cache.json',
@@ -150,16 +169,31 @@ void _addCommonTargetOptions(dynamic argParser) {
     ..addFlag(
       'ai',
       negatable: false,
-      help: 'Enable local Ollama AI fallback for uncategorized/vague files.',
+      help: 'Enable AI fallback for uncategorized/vague files.',
+    )
+    ..addOption(
+      'provider',
+      allowed: AiProvider.values.map((p) => p.name).toList(),
+      help:
+          'AI provider (ollama, gemini, openai, groq, openrouter, custom).',
     )
     ..addOption(
       'model',
       abbr: 'm',
-      help: 'Override Ollama model (default qwen3:1.7b).',
+      help: 'Override AI model for the active provider.',
+    )
+    ..addOption(
+      'endpoint',
+      help: 'Override AI provider endpoint URL.',
     )
     ..addOption(
       'ollama-endpoint',
-      help: 'Override Ollama endpoint (default http://localhost:11434).',
+      help: 'Deprecated alias for --endpoint.',
+    )
+    ..addFlag(
+      'send-snippets',
+      defaultsTo: null,
+      help: 'Allow sending text snippets to cloud AI providers.',
     )
     ..addFlag(
       'auto-rename',
@@ -271,13 +305,17 @@ class _ScanCommand extends Command<int> {
     final dryRun = results['dry-run'] as bool;
     final asJson = results['json'] as bool;
 
+    final providerArg = results['provider'] as String?;
     final ctx = await _createContext(
       configPath: results['config'] as String?,
       dataDirOverride: results['data-dir'] as String?,
       enableAi: useAiFlag,
-      ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['model'] as String?,
+      provider: providerArg != null ? AiProvider.fromString(providerArg) : null,
+      endpoint: (results['endpoint'] as String?) ??
+          (results['ollama-endpoint'] as String?),
+      model: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
+      sendSnippetsToCloud: results['send-snippets'] as bool?,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
       withNotifier: !dryRun && (results['notify'] as bool),
     );
@@ -351,13 +389,17 @@ class _PlanCommand extends Command<int> {
 
     final results = argResults!;
     final coldDaysRaw = results['cold-archive-days'] as String?;
+    final providerArg = results['provider'] as String?;
     final ctx = await _createContext(
       configPath: results['config'] as String?,
       dataDirOverride: results['data-dir'] as String?,
       enableAi: results['ai'] as bool,
-      ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['model'] as String?,
+      provider: providerArg != null ? AiProvider.fromString(providerArg) : null,
+      endpoint: (results['endpoint'] as String?) ??
+          (results['ollama-endpoint'] as String?),
+      model: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
+      sendSnippetsToCloud: results['send-snippets'] as bool?,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
     );
 
@@ -421,13 +463,17 @@ class _RunCommand extends Command<int> {
 
     final results = argResults!;
     final coldDaysRaw = results['cold-archive-days'] as String?;
+    final providerArg = results['provider'] as String?;
     final ctx = await _createContext(
       configPath: results['config'] as String?,
       dataDirOverride: results['data-dir'] as String?,
       enableAi: results['ai'] as bool,
-      ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['model'] as String?,
+      provider: providerArg != null ? AiProvider.fromString(providerArg) : null,
+      endpoint: (results['endpoint'] as String?) ??
+          (results['ollama-endpoint'] as String?),
+      model: results['model'] as String?,
       autoRename: (results['auto-rename'] as bool) ? true : null,
+      sendSnippetsToCloud: results['send-snippets'] as bool?,
       coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
       withNotifier: results['notify'] as bool,
     );
@@ -481,84 +527,6 @@ class _RunCommand extends Command<int> {
       }
     }
     return batch.failureCount > 0 ? 1 : 0;
-  }
-}
-
-class _WatchCommand extends Command<int> {
-  _WatchCommand(this.out, this.err) {
-    _addCommonTargetOptions(argParser);
-    argParser.addFlag(
-      'notify',
-      defaultsTo: true,
-      help: 'Send Linux desktop notification on organized files.',
-    );
-  }
-
-  final StringSink out;
-  final StringSink err;
-
-  @override
-  String get name => 'watch';
-
-  @override
-  String get description => 'Watch <dir> and automatically organize stable files.';
-
-  @override
-  Future<int> run() async {
-    final targetDir = _resolveTargetDir(this);
-    if (!await Directory(targetDir).exists()) {
-      err.writeln('Directory does not exist: $targetDir');
-      return 1;
-    }
-
-    final results = argResults!;
-    final coldDaysRaw = results['cold-archive-days'] as String?;
-    final ctx = await _createContext(
-      configPath: results['config'] as String?,
-      dataDirOverride: results['data-dir'] as String?,
-      enableAi: results['ai'] as bool,
-      ollamaEndpoint: results['ollama-endpoint'] as String?,
-      ollamaModel: results['model'] as String?,
-      autoRename: (results['auto-rename'] as bool) ? true : null,
-      coldArchiveDays: coldDaysRaw != null ? int.tryParse(coldDaysRaw) : null,
-      withNotifier: results['notify'] as bool,
-    );
-
-    final watcher = FolderWatcher(
-      targetDirectory: targetDir,
-      planner: ctx.planner,
-      executor: ctx.executor,
-      useAi: results['ai'] as bool || ctx.config.aiConfig.enabled,
-    );
-
-    final completer = Completer<void>();
-    final batchSub = watcher.batches.listen((batch) {
-      out.writeln(
-        '[${batch.executedAt.toIso8601String()}] Batch ${batch.batchId}: ${batch.successCount} moved, ${batch.failureCount} failed.',
-      );
-    });
-    final errorSub = watcher.errors.listen((e) {
-      err.writeln('Watcher error: $e');
-    });
-
-    final sigIntSub = ProcessSignal.sigint.watch().listen((_) {
-      if (!completer.isCompleted) completer.complete();
-    });
-    final sigTermSub = ProcessSignal.sigterm.watch().listen((_) {
-      if (!completer.isCompleted) completer.complete();
-    });
-
-    await watcher.start();
-    out.writeln('Watching $targetDir (Ctrl+C to stop)...');
-
-    await completer.future;
-    await sigIntSub.cancel();
-    await sigTermSub.cancel();
-    await batchSub.cancel();
-    await errorSub.cancel();
-    await watcher.dispose();
-    out.writeln('Stopped watching $targetDir.');
-    return 0;
   }
 }
 

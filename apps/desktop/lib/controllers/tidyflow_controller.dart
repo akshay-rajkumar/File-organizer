@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:tidyflow_core/tidyflow_core.dart';
 import 'package:tidyflow_linux/tidyflow_linux.dart';
+
+import '../services/flutter_secret_store.dart';
 
 class TidyFlowController extends ChangeNotifier {
   TidyFlowController({
@@ -16,11 +20,13 @@ class TidyFlowController extends ChangeNotifier {
     RuleConfig? initialConfig,
     String? initialTargetDirectory,
     AiClassifier? aiClassifier,
+    SecretStorePort? secretStore,
     http.Client? httpClient,
     this.autoCheckOllama = true,
   })  : _fs = fs ?? LinuxFileSystemAdapter(),
         _notifier = notifier ?? LinuxNotifier(),
         _xdg = xdgPaths ?? XdgPaths(),
+        _secretStore = secretStore ?? FlutterSecretStore(),
         _httpClient = httpClient ?? http.Client() {
     _historyStore = historyStore ??
         HistoryStore(
@@ -30,17 +36,18 @@ class TidyFlowController extends ChangeNotifier {
     _aiClassifier = aiClassifier ??
         AiClassifier(
           fs: _fs,
+          secretStore: _secretStore,
           httpClient: _httpClient,
           cacheFilePath: _xdg.aiCacheFilePath,
         );
     _config = initialConfig ?? RuleConfig.defaults();
     _targetDirectory = initialTargetDirectory ?? '/tmp/tidyflow_sandbox';
-    _watchedDirectories.add(_targetDirectory);
   }
 
   final FileSystemAdapter _fs;
   final NotifierPort _notifier;
   final XdgPaths _xdg;
+  final SecretStorePort _secretStore;
   final http.Client _httpClient;
   final bool autoCheckOllama;
   late final HistoryStore _historyStore;
@@ -51,22 +58,20 @@ class TidyFlowController extends ChangeNotifier {
 
   ExecutionPlan? _currentPlan;
   final Set<String> _selectedSourcePaths = {};
-  OperationAction? _filterAction;
+  int _filterSegmentIndex = 0; // 0: All, 1: Moves, 2: Duplicates, 3: Skipped
   String _searchQuery = '';
+
+  bool _isDarkMode = true;
+  bool _reduceTransparency = false;
 
   bool _isScanning = false;
   bool _isExecuting = false;
-  bool _isWatching = false;
-  bool _ollamaOnline = false;
-  bool _checkingOllama = false;
+  bool _checkingAi = false;
+  bool _hasStoredApiKey = false;
+  AiHealthStatus? _aiHealthStatus;
+  String? _secretStoreWarning;
   String? _statusMessage;
   String? _errorMessage;
-
-  final List<String> _watchedDirectories = [];
-  final List<FolderWatcher> _watchers = [];
-  final List<StreamSubscription<BatchLog>> _watchBatchSubs = [];
-  final List<StreamSubscription<Object>> _watchErrorSubs = [];
-  final List<String> _watcherLogs = [];
 
   List<HistoryIndexEntry> _historyEntries = const [];
   final Map<String, BatchLog> _batchCache = {};
@@ -74,26 +79,97 @@ class TidyFlowController extends ChangeNotifier {
   RuleConfig get config => _config;
   String get targetDirectory => _targetDirectory;
   String get rulesFilePath => _xdg.rulesFilePath;
+  String get uiPreferencesFilePath => p.join(_xdg.dataDir, 'ui_preferences.json');
   ExecutionPlan? get currentPlan => _currentPlan;
   Set<String> get selectedSourcePaths => Set.unmodifiable(_selectedSourcePaths);
-  OperationAction? get filterAction => _filterAction;
+  int get filterSegmentIndex => _filterSegmentIndex;
   String get searchQuery => _searchQuery;
+  bool get isDarkMode => _isDarkMode;
+  bool get reduceTransparency => _reduceTransparency;
   bool get isScanning => _isScanning;
   bool get isExecuting => _isExecuting;
-  bool get isWatching => _isWatching;
-  bool get ollamaOnline => _ollamaOnline;
-  bool get checkingOllama => _checkingOllama;
+  bool get checkingAi => _checkingAi;
+  bool get checkingOllama => _checkingAi;
+  bool get ollamaOnline => _aiHealthStatus?.isConnected ?? false;
+  bool get aiOnline => _aiHealthStatus?.isConnected ?? false;
+  bool get hasStoredApiKey => _hasStoredApiKey;
+  AiHealthStatus? get aiHealthStatus => _aiHealthStatus;
+  String? get secretStoreWarning => _secretStoreWarning;
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
-  List<String> get watchedDirectories => List.unmodifiable(_watchedDirectories);
-  List<String> get watcherLogs => List.unmodifiable(_watcherLogs);
   List<HistoryIndexEntry> get historyEntries => _historyEntries;
 
   bool get useAi => _config.aiConfig.enabled;
+  AiProvider get aiProvider => _config.aiConfig.provider;
+  String get aiEndpoint => _config.aiConfig.endpoint;
+  String get aiModel => _config.aiConfig.model;
   bool get allowAutoRename => _config.aiConfig.allowAutoRename;
+  bool get sendFileSnippetsToCloud => _config.aiConfig.sendFileSnippetsToCloud;
   int? get coldArchiveDays => _config.coldArchiveDays;
   String get ollamaEndpoint => _config.aiConfig.endpoint;
   String get ollamaModel => _config.aiConfig.model;
+  int get aiTimeoutMs => _config.aiConfig.timeoutMs;
+
+  AiConnectionState get effectiveConnectionState {
+    if (aiProvider == AiProvider.ollama) {
+      return _aiHealthStatus?.state ?? AiConnectionState.offline;
+    }
+    if (_aiHealthStatus != null) {
+      return _aiHealthStatus!.state;
+    }
+    return _hasStoredApiKey
+        ? AiConnectionState.connected
+        : AiConnectionState.missingKey;
+  }
+
+  String get aiBadgeLabel {
+    if (_checkingAi) return 'Checking...';
+    if (aiProvider == AiProvider.ollama) {
+      return ollamaOnline ? 'Ollama Ready' : 'Ollama Offline';
+    }
+    switch (_aiHealthStatus?.state) {
+      case AiConnectionState.missingKey:
+        return 'API Key Missing';
+      case AiConnectionState.invalidKey:
+        return 'Invalid Key';
+      case AiConnectionState.rateLimited:
+        return 'Rate Limited';
+      case AiConnectionState.offline:
+        return '${aiProvider.shortLabel} Offline';
+      case AiConnectionState.connected:
+        return '${aiProvider.shortLabel} Ready';
+      case null:
+        return _hasStoredApiKey
+            ? '${aiProvider.shortLabel} Ready'
+            : 'API Key Missing';
+    }
+  }
+
+  String get aiDetailedStatusText {
+    if (_checkingAi) return 'Checking connection...';
+    if (_aiHealthStatus != null) return _aiHealthStatus!.message;
+    if (aiProvider.requiresApiKey) {
+      return _hasStoredApiKey ? 'Key saved · Not tested' : 'API key missing';
+    }
+    return 'Ollama Offline';
+  }
+
+  GlassThemeData get glassThemeData {
+    final brightness = _isDarkMode ? Brightness.dark : Brightness.light;
+    return _reduceTransparency
+        ? GlassThemeData.minimal(brightness: brightness)
+        : GlassThemeData.ios27(brightness: brightness);
+  }
+
+  List<String> get availableCategories {
+    final cats = <String>{
+      ..._config.extensionCategories.keys,
+      ..._config.keywordRules.map((r) => r.targetCategory),
+      'Others',
+    }.toList()
+      ..sort();
+    return cats;
+  }
 
   List<MoveOperation> get filteredOperations {
     final plan = _currentPlan;
@@ -101,9 +177,15 @@ class TidyFlowController extends ChangeNotifier {
 
     final query = _searchQuery.trim().toLowerCase();
     return plan.operations.where((op) {
-      if (_filterAction != null && op.action != _filterAction) {
-        return false;
-      }
+      final matchesSegment = switch (_filterSegmentIndex) {
+        1 => op.action == OperationAction.move ||
+            op.action == OperationAction.archive,
+        2 => op.action == OperationAction.moveDuplicate,
+        3 => op.action == OperationAction.skip,
+        _ => true,
+      };
+      if (!matchesSegment) return false;
+
       if (query.isNotEmpty) {
         final nameMatch = p.basename(op.sourcePath).toLowerCase().contains(query);
         final catMatch = op.category.toLowerCase().contains(query);
@@ -122,34 +204,174 @@ class TidyFlowController extends ChangeNotifier {
         .length;
   }
 
+  Future<void> setDarkMode(bool value) async {
+    if (_isDarkMode == value) return;
+    _isDarkMode = value;
+    notifyListeners();
+    await _saveUiPreferences();
+  }
+
+  Future<void> setReduceTransparency(bool value) async {
+    if (_reduceTransparency == value) return;
+    _reduceTransparency = value;
+    notifyListeners();
+    await _saveUiPreferences();
+  }
+
   Future<void> initialize() async {
+    await _loadUiPreferences();
     await loadRulesFromDisk();
+    await refreshStoredApiKeyState();
     await refreshHistory();
-    if (autoCheckOllama) {
-      await checkOllamaStatus();
+    if (autoCheckOllama && aiProvider == AiProvider.ollama) {
+      await testAiConnection();
     }
   }
 
-  Future<void> checkOllamaStatus() async {
-    _checkingOllama = true;
-    notifyListeners();
+  Future<void> _loadUiPreferences() async {
     try {
-      final base = _config.aiConfig.endpoint.trim().replaceAll(RegExp(r'/+$'), '');
-      final uri = Uri.tryParse('$base/api/tags');
-      if (uri == null) {
-        _ollamaOnline = false;
-      } else {
-        final response = await _httpClient
-            .get(uri)
-            .timeout(const Duration(seconds: 2));
-        _ollamaOnline = response.statusCode >= 200 && response.statusCode < 300;
+      final file = File(uiPreferencesFilePath);
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        if (decoded['isDarkMode'] is bool) {
+          _isDarkMode = decoded['isDarkMode'] as bool;
+        }
+        if (decoded['reduceTransparency'] is bool) {
+          _reduceTransparency = decoded['reduceTransparency'] as bool;
+        }
       }
     } catch (_) {
-      _ollamaOnline = false;
+      // Ignore corrupt preferences and keep safe defaults.
+    }
+  }
+
+  Future<void> _saveUiPreferences() async {
+    try {
+      final file = File(uiPreferencesFilePath);
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert({
+          'isDarkMode': _isDarkMode,
+          'reduceTransparency': _reduceTransparency,
+        }),
+      );
+    } catch (_) {
+      // Best-effort preference persistence.
+    }
+  }
+
+  Future<String?> refreshStoredApiKeyState() async {
+    if (!aiProvider.requiresApiKey) {
+      _hasStoredApiKey = false;
+      _secretStoreWarning = null;
+      notifyListeners();
+      return null;
+    }
+    try {
+      final key = await _secretStore.readApiKey(aiProvider);
+      final store = _secretStore;
+      _secretStoreWarning =
+          store is FlutterSecretStore ? store.lastWarning : null;
+      _hasStoredApiKey = key != null && key.trim().isNotEmpty;
+      notifyListeners();
+      return key?.trim();
+    } on SecretStoreException catch (e) {
+      _hasStoredApiKey = false;
+      _secretStoreWarning = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      _hasStoredApiKey = false;
+      _secretStoreWarning =
+          'System keyring unavailable. Unlock your keyring or use CLI environment variables.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> saveApiKey(String apiKey) async {
+    final trimmed = apiKey.trim();
+    if (!aiProvider.requiresApiKey) return false;
+    try {
+      await _secretStore.writeApiKey(aiProvider, trimmed);
+      _secretStoreWarning = null;
+      _hasStoredApiKey = trimmed.isNotEmpty;
+      _aiHealthStatus = _hasStoredApiKey
+          ? null
+          : const AiHealthStatus(
+              state: AiConnectionState.missingKey,
+              message: 'API key missing',
+            );
+      _errorMessage = null;
+      _statusMessage = _hasStoredApiKey
+          ? 'Saved ${aiProvider.shortLabel} API key in system keyring.'
+          : 'Cleared ${aiProvider.shortLabel} API key.';
+      notifyListeners();
+      return true;
+    } on SecretStoreException catch (e) {
+      _secretStoreWarning = e.message;
+      _errorMessage = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _secretStoreWarning = 'Failed to store API key securely: $e';
+      _errorMessage = _secretStoreWarning;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> deleteApiKey() async {
+    try {
+      await _secretStore.deleteApiKey(aiProvider);
+      _secretStoreWarning = null;
+      _hasStoredApiKey = false;
+      _aiHealthStatus = aiProvider.requiresApiKey
+          ? const AiHealthStatus(
+              state: AiConnectionState.missingKey,
+              message: 'API key missing',
+            )
+          : null;
+      _statusMessage = 'Removed ${aiProvider.shortLabel} API key from keyring.';
+      notifyListeners();
+      return true;
+    } on SecretStoreException catch (e) {
+      _secretStoreWarning = e.message;
+      _errorMessage = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _secretStoreWarning = 'Failed to clear API key: $e';
+      _errorMessage = _secretStoreWarning;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<AiHealthStatus> testAiConnection({String? apiKeyOverride}) async {
+    _checkingAi = true;
+    notifyListeners();
+    try {
+      final status = await _aiClassifier.testConnection(
+        _config.aiConfig,
+        apiKey: apiKeyOverride,
+      );
+      _aiHealthStatus = status;
+      final store = _secretStore;
+      if (store is FlutterSecretStore && store.lastWarning != null) {
+        _secretStoreWarning = store.lastWarning;
+      }
+      return status;
     } finally {
-      _checkingOllama = false;
+      _checkingAi = false;
       notifyListeners();
     }
+  }
+
+  Future<bool> checkOllamaStatus() async {
+    final status = await testAiConnection();
+    return status.isConnected;
   }
 
   Future<void> loadRulesFromDisk() async {
@@ -166,25 +388,23 @@ class TidyFlowController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateAndSaveConfig(RuleConfig updated) async {
-    _config = updated;
-    await persistCurrentConfig();
-  }
-
-  Future<void> persistCurrentConfig() async {
+  Future<bool> persistCurrentConfig() async {
     try {
       final file = File(_xdg.rulesFilePath);
       await file.parent.create(recursive: true);
       await file.writeAsString(_config.toYamlString());
       _errorMessage = null;
       _statusMessage = 'Saved rules to ${_xdg.rulesFilePath}';
+      notifyListeners();
+      return true;
     } catch (e) {
       _errorMessage = 'Failed to save rules.yaml: $e';
+      notifyListeners();
+      return false;
     }
-    notifyListeners();
   }
 
-  Future<void> saveRulesYaml(String yamlContent) async {
+  Future<bool> saveRulesYaml(String yamlContent) async {
     try {
       final parsed = RuleConfig.fromYaml(yamlContent);
       final file = File(_xdg.rulesFilePath);
@@ -193,20 +413,24 @@ class TidyFlowController extends ChangeNotifier {
       _config = parsed;
       _errorMessage = null;
       _statusMessage = 'Saved rules to ${_xdg.rulesFilePath}';
+      notifyListeners();
+      return true;
     } catch (e) {
       _errorMessage = 'Invalid rules YAML: $e';
+      notifyListeners();
+      return false;
     }
-    notifyListeners();
   }
 
   Future<void> resetRulesToDefaults() async {
     _config = RuleConfig.defaults();
+    _aiHealthStatus = null;
     _errorMessage = null;
-    _statusMessage = 'Reset to built-in default rules (click Save to persist).';
-    notifyListeners();
+    _statusMessage = 'Reset to built-in default rules.';
+    await refreshStoredApiKeyState();
+    await persistCurrentConfig();
   }
 
-  // Visual rules editing helpers
   void upsertExtensionCategory(String category, List<String> extensions) {
     final cleanCat = category.trim();
     if (cleanCat.isEmpty) return;
@@ -252,8 +476,7 @@ class TidyFlowController extends ChangeNotifier {
 
   void addIgnoredExtension(String ext) {
     final cleaned = ext.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
-    if (cleaned.isEmpty) return;
-    if (_config.ignoredExtensions.contains(cleaned)) return;
+    if (cleaned.isEmpty || _config.ignoredExtensions.contains(cleaned)) return;
     _config = _config.copyWith(
       ignoredExtensions: List<String>.unmodifiable([
         ..._config.ignoredExtensions,
@@ -282,21 +505,8 @@ class TidyFlowController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addWatchedDirectory(String path) {
-    final trimmed = path.trim();
-    if (trimmed.isEmpty || _watchedDirectories.contains(trimmed)) return;
-    _watchedDirectories.add(trimmed);
-    notifyListeners();
-  }
-
-  void removeWatchedDirectory(String path) {
-    if (_isWatching) return;
-    _watchedDirectories.remove(path);
-    notifyListeners();
-  }
-
-  void setFilterAction(OperationAction? action) {
-    _filterAction = (_filterAction == action) ? null : action;
+  void setFilterSegmentIndex(int index) {
+    _filterSegmentIndex = index.clamp(0, 3);
     notifyListeners();
   }
 
@@ -310,9 +520,34 @@ class TidyFlowController extends ChangeNotifier {
       aiConfig: _config.aiConfig.copyWith(enabled: enabled),
     );
     notifyListeners();
-    if (enabled && autoCheckOllama) {
-      unawaited(checkOllamaStatus());
+    if (enabled && (autoCheckOllama || aiProvider != AiProvider.ollama)) {
+      unawaited(testAiConnection());
     }
+  }
+
+  Future<void> setAiProvider(AiProvider provider) async {
+    if (_config.aiConfig.provider == provider) return;
+    _config = _config.copyWith(
+      aiConfig: _config.aiConfig.copyWith(
+        provider: provider,
+        endpoint: provider.defaultEndpoint,
+        model: provider.defaultModel,
+      ),
+    );
+    _aiHealthStatus = null;
+    notifyListeners();
+    await refreshStoredApiKeyState();
+    await persistCurrentConfig();
+    if (provider == AiProvider.ollama && autoCheckOllama) {
+      await testAiConnection();
+    }
+  }
+
+  void setSendFileSnippetsToCloud(bool enabled) {
+    _config = _config.copyWith(
+      aiConfig: _config.aiConfig.copyWith(sendFileSnippetsToCloud: enabled),
+    );
+    notifyListeners();
   }
 
   void setAllowAutoRename(bool enabled) {
@@ -323,15 +558,22 @@ class TidyFlowController extends ChangeNotifier {
   }
 
   void updateAiSettings({
+    AiProvider? provider,
     String? endpoint,
     String? model,
     bool? allowAutoRename,
+    bool? sendFileSnippetsToCloud,
+    int? timeoutMs,
   }) {
     _config = _config.copyWith(
       aiConfig: _config.aiConfig.copyWith(
-        endpoint: endpoint?.trim().isNotEmpty == true ? endpoint!.trim() : null,
+        provider: provider,
+        endpoint:
+            endpoint?.trim().isNotEmpty == true ? endpoint!.trim() : null,
         model: model?.trim().isNotEmpty == true ? model!.trim() : null,
         allowAutoRename: allowAutoRename,
+        sendFileSnippetsToCloud: sendFileSnippetsToCloud,
+        timeoutMs: timeoutMs,
       ),
     );
     notifyListeners();
@@ -350,6 +592,39 @@ class TidyFlowController extends ChangeNotifier {
     } else {
       _selectedSourcePaths.remove(sourcePath);
     }
+    notifyListeners();
+  }
+
+  void excludeFromBatch(String sourcePath) {
+    _selectedSourcePaths.remove(sourcePath);
+    notifyListeners();
+  }
+
+  void overrideOperationCategory(String sourcePath, String newCategory) {
+    final plan = _currentPlan;
+    final cleanCategory = newCategory.trim();
+    if (plan == null || cleanCategory.isEmpty) return;
+
+    final updatedOps = plan.operations.map((op) {
+      if (op.sourcePath != sourcePath) return op;
+      final fileName = p.basename(op.destinationPath);
+      final newDest = p.join(plan.targetDirectory, cleanCategory, fileName);
+      return op.copyWith(
+        category: cleanCategory,
+        destinationPath: newDest,
+        action: OperationAction.move,
+        reason: 'Manual category override -> $cleanCategory',
+        usedAi: false,
+      );
+    }).toList();
+
+    _currentPlan = ExecutionPlan(
+      planId: plan.planId,
+      targetDirectory: plan.targetDirectory,
+      createdAt: plan.createdAt,
+      operations: List<MoveOperation>.unmodifiable(updatedOps),
+    );
+    _selectedSourcePaths.add(sourcePath);
     notifyListeners();
   }
 
@@ -393,11 +668,12 @@ class TidyFlowController extends ChangeNotifier {
         ..clear()
         ..addAll(plan.actionableOperations.map((op) => op.sourcePath));
       _statusMessage =
-          'Dry-run ready: ${plan.moveCount} move(s), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped.';
+          'Preview ready: ${plan.moveCount} move(s), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped.';
     } catch (e) {
       _errorMessage = 'Scan failed: $e';
       _statusMessage = null;
     } finally {
+      _aiHealthStatus = _aiClassifier.lastHealthStatus ?? _aiHealthStatus;
       _isScanning = false;
       notifyListeners();
     }
@@ -425,7 +701,7 @@ class TidyFlowController extends ChangeNotifier {
         selectedSourcePaths: Set<String>.from(_selectedSourcePaths),
       );
       _statusMessage =
-          'Batch ${batch.batchId.substring(0, 8)} applied: ${batch.successCount} moved, ${batch.failureCount} failed.';
+          'Applied batch ${batch.batchId.substring(0, 8)}: ${batch.successCount} moved, ${batch.failureCount} failed.';
       if (batch.failureCount > 0) {
         final firstErr = batch.moves.firstWhere((m) => !m.succeeded).errorMessage;
         _errorMessage = '${batch.failureCount} move(s) failed ($firstErr)';
@@ -465,7 +741,7 @@ class TidyFlowController extends ChangeNotifier {
 
   BatchLog? getBatchDetails(String batchId) => _batchCache[batchId];
 
-  Future<void> undoLast() async {
+  Future<BatchLog?> undoLast() async {
     _errorMessage = null;
     try {
       final undoLog = await _historyStore.undoLast();
@@ -479,13 +755,16 @@ class TidyFlowController extends ChangeNotifier {
       if (_currentPlan != null) {
         await scan();
       }
+      notifyListeners();
+      return undoLog;
     } catch (e) {
       _errorMessage = 'Undo failed: $e';
+      notifyListeners();
+      return null;
     }
-    notifyListeners();
   }
 
-  Future<void> undoBatch(String batchId) async {
+  Future<BatchLog?> undoBatch(String batchId) async {
     _errorMessage = null;
     try {
       final undoLog = await _historyStore.undoBatch(batchId);
@@ -495,112 +774,12 @@ class TidyFlowController extends ChangeNotifier {
       if (_currentPlan != null) {
         await scan();
       }
+      notifyListeners();
+      return undoLog;
     } catch (e) {
       _errorMessage = 'Undo failed: $e';
-    }
-    notifyListeners();
-  }
-
-  Future<void> toggleWatchMode() async {
-    if (_isWatching) {
-      await stopWatchMode();
-    } else {
-      await startWatchMode();
-    }
-  }
-
-  Future<void> startWatchMode() async {
-    if (_isWatching) return;
-    _errorMessage = null;
-
-    if (_watchedDirectories.isEmpty) {
-      _errorMessage = 'Add at least one directory to watch.';
       notifyListeners();
-      return;
+      return null;
     }
-
-    for (final dir in _watchedDirectories) {
-      if (!await _fs.exists(dir)) {
-        _errorMessage = 'Watched directory does not exist: $dir';
-        notifyListeners();
-        return;
-      }
-    }
-
-    final executor = Executor(
-      fs: _fs,
-      historyStore: _historyStore,
-      notifier: _notifier,
-    );
-
-    for (final dir in _watchedDirectories) {
-      final watcher = FolderWatcher(
-        targetDirectory: dir,
-        planner: _buildPlanner(),
-        executor: executor,
-        useAi: _config.aiConfig.enabled,
-      );
-      _watchBatchSubs.add(
-        watcher.batches.listen((batch) async {
-          _watcherLogs.insert(
-            0,
-            '[${batch.executedAt.toLocal().toString().split('.').first}] ($dir) Organized ${batch.successCount} file(s) — Batch ${batch.batchId.substring(0, 8)}',
-          );
-          if (_watcherLogs.length > 100) {
-            _watcherLogs.removeLast();
-          }
-          await refreshHistory();
-          notifyListeners();
-        }),
-      );
-      _watchErrorSubs.add(
-        watcher.errors.listen((err) {
-          _watcherLogs.insert(0, '[ERROR] ($dir) $err');
-          notifyListeners();
-        }),
-      );
-      await watcher.start();
-      _watchers.add(watcher);
-      _watcherLogs.insert(0, 'Started watching $dir');
-    }
-
-    _isWatching = true;
-    _statusMessage =
-        'Watch mode active on ${_watchedDirectories.length} folder(s).';
-    notifyListeners();
-  }
-
-  Future<void> stopWatchMode() async {
-    if (!_isWatching) return;
-    for (final sub in _watchBatchSubs) {
-      await sub.cancel();
-    }
-    for (final sub in _watchErrorSubs) {
-      await sub.cancel();
-    }
-    for (final watcher in _watchers) {
-      await watcher.dispose();
-    }
-    _watchBatchSubs.clear();
-    _watchErrorSubs.clear();
-    _watchers.clear();
-    _isWatching = false;
-    _watcherLogs.insert(0, 'Stopped watch mode.');
-    _statusMessage = 'Watch mode stopped.';
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    for (final sub in _watchBatchSubs) {
-      unawaited(sub.cancel());
-    }
-    for (final sub in _watchErrorSubs) {
-      unawaited(sub.cancel());
-    }
-    for (final watcher in _watchers) {
-      unawaited(watcher.dispose());
-    }
-    super.dispose();
   }
 }

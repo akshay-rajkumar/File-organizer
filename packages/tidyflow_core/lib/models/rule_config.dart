@@ -38,55 +38,196 @@ class KeywordRule {
   int get hashCode => Object.hash(pattern, targetCategory, priority);
 }
 
+enum AiProvider {
+  ollama(
+    displayName: 'Local (Ollama)',
+    shortLabel: 'Ollama',
+    defaultEndpoint: 'http://localhost:11434',
+    defaultModel: 'qwen3:1.7b',
+    presetModels: [
+      'qwen3:1.7b',
+      'llama3.2:3b',
+      'mistral:7b',
+      'gemma3:4b',
+      'phi4-mini',
+    ],
+    requiresApiKey: false,
+  ),
+  gemini(
+    displayName: 'Google Gemini',
+    shortLabel: 'Gemini',
+    defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-3.5-flash-lite',
+    presetModels: [
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+    ],
+    requiresApiKey: true,
+  ),
+  openai(
+    displayName: 'OpenAI',
+    shortLabel: 'OpenAI',
+    defaultEndpoint: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    presetModels: [
+      'gpt-4o-mini',
+      'gpt-4.1-mini',
+      'gpt-4.1-nano',
+      'gpt-4o',
+    ],
+    requiresApiKey: true,
+  ),
+  groq(
+    displayName: 'Groq',
+    shortLabel: 'Groq',
+    defaultEndpoint: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.1-8b-instant',
+    presetModels: [
+      'llama-3.1-8b-instant',
+      'llama-3.3-70b-versatile',
+      'qwen/qwen3-32b',
+    ],
+    requiresApiKey: true,
+  ),
+  openrouter(
+    displayName: 'OpenRouter',
+    shortLabel: 'OpenRouter',
+    defaultEndpoint: 'https://openrouter.ai/api/v1',
+    defaultModel: 'google/gemini-2.5-flash',
+    presetModels: [
+      'google/gemini-2.5-flash',
+      'openai/gpt-4o-mini',
+      'meta-llama/llama-3.1-8b-instruct',
+    ],
+    requiresApiKey: true,
+  ),
+  custom(
+    displayName: 'Custom',
+    shortLabel: 'Custom',
+    defaultEndpoint: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    presetModels: ['gpt-4o-mini'],
+    requiresApiKey: true,
+  );
+
+  const AiProvider({
+    required this.displayName,
+    required this.shortLabel,
+    required this.defaultEndpoint,
+    required this.defaultModel,
+    required this.presetModels,
+    required this.requiresApiKey,
+  });
+
+  final String displayName;
+  final String shortLabel;
+  final String defaultEndpoint;
+  final String defaultModel;
+  final List<String> presetModels;
+  final bool requiresApiKey;
+
+  static AiProvider fromString(String? raw) {
+    final normalized = raw?.trim().toLowerCase() ?? '';
+    for (final provider in AiProvider.values) {
+      if (provider.name == normalized) return provider;
+    }
+    return AiProvider.ollama;
+  }
+}
+
 class AiConfig {
   const AiConfig({
     this.enabled = false,
-    this.endpoint = 'http://localhost:11434',
-    this.model = 'qwen3:1.7b',
+    this.provider = AiProvider.ollama,
+    String? endpoint,
+    String? model,
     this.allowAutoRename = false,
-    this.timeoutMs = 8000,
-  });
+    this.sendFileSnippetsToCloud = false,
+    this.timeoutMs = 10000,
+  })  : endpoint = endpoint ??
+            (provider == AiProvider.gemini
+                ? 'https://generativelanguage.googleapis.com/v1beta/openai'
+                : provider == AiProvider.openai || provider == AiProvider.custom
+                    ? 'https://api.openai.com/v1'
+                    : provider == AiProvider.groq
+                        ? 'https://api.groq.com/openai/v1'
+                        : provider == AiProvider.openrouter
+                            ? 'https://openrouter.ai/api/v1'
+                            : 'http://localhost:11434'),
+        model = model ??
+            (provider == AiProvider.gemini
+                ? 'gemini-3.5-flash-lite'
+                : provider == AiProvider.openai || provider == AiProvider.custom
+                    ? 'gpt-4o-mini'
+                    : provider == AiProvider.groq
+                        ? 'llama-3.1-8b-instant'
+                        : provider == AiProvider.openrouter
+                            ? 'google/gemini-2.5-flash'
+                            : 'qwen3:1.7b');
 
   final bool enabled;
+  final AiProvider provider;
   final String endpoint;
   final String model;
   final bool allowAutoRename;
+  final bool sendFileSnippetsToCloud;
   final int timeoutMs;
 
   AiConfig copyWith({
     bool? enabled,
+    AiProvider? provider,
     String? endpoint,
     String? model,
     bool? allowAutoRename,
+    bool? sendFileSnippetsToCloud,
     int? timeoutMs,
   }) {
+    final nextProvider = provider ?? this.provider;
     return AiConfig(
       enabled: enabled ?? this.enabled,
+      provider: nextProvider,
       endpoint: endpoint ?? this.endpoint,
       model: model ?? this.model,
       allowAutoRename: allowAutoRename ?? this.allowAutoRename,
+      sendFileSnippetsToCloud:
+          sendFileSnippetsToCloud ?? this.sendFileSnippetsToCloud,
       timeoutMs: timeoutMs ?? this.timeoutMs,
     );
   }
 
+  /// Never serializes API keys. Secrets must be stored in [SecretStorePort].
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
+        'provider': provider.name,
         'endpoint': endpoint,
         'model': model,
         'allowAutoRename': allowAutoRename,
+        'sendFileSnippetsToCloud': sendFileSnippetsToCloud,
         'timeoutMs': timeoutMs,
       };
 
   factory AiConfig.fromJson(Map<String, dynamic> json) {
+    final provider = AiProvider.fromString(json['provider'] as String?);
+    final rawEndpoint = (json['endpoint'] as String?)?.trim();
+    final rawModel = (json['model'] as String?)?.trim();
     return AiConfig(
       enabled: json['enabled'] as bool? ?? false,
-      endpoint: json['endpoint'] as String? ?? 'http://localhost:11434',
-      model: json['model'] as String? ?? 'qwen3:1.7b',
+      provider: provider,
+      endpoint: (rawEndpoint != null && rawEndpoint.isNotEmpty)
+          ? rawEndpoint
+          : provider.defaultEndpoint,
+      model: (rawModel != null && rawModel.isNotEmpty)
+          ? rawModel
+          : provider.defaultModel,
       allowAutoRename:
           (json['allowAutoRename'] ?? json['allow_auto_rename']) as bool? ??
               false,
+      sendFileSnippetsToCloud: (json['sendFileSnippetsToCloud'] ??
+              json['send_file_snippets_to_cloud']) as bool? ??
+          false,
       timeoutMs:
-          ((json['timeoutMs'] ?? json['timeout_ms']) as num? ?? 8000).toInt(),
+          ((json['timeoutMs'] ?? json['timeout_ms']) as num? ?? 10000).toInt(),
     );
   }
 
@@ -95,14 +236,23 @@ class AiConfig {
       identical(this, other) ||
       (other is AiConfig &&
           other.enabled == enabled &&
+          other.provider == provider &&
           other.endpoint == endpoint &&
           other.model == model &&
           other.allowAutoRename == allowAutoRename &&
+          other.sendFileSnippetsToCloud == sendFileSnippetsToCloud &&
           other.timeoutMs == timeoutMs);
 
   @override
-  int get hashCode =>
-      Object.hash(enabled, endpoint, model, allowAutoRename, timeoutMs);
+  int get hashCode => Object.hash(
+        enabled,
+        provider,
+        endpoint,
+        model,
+        allowAutoRename,
+        sendFileSnippetsToCloud,
+        timeoutMs,
+      );
 }
 
 class RuleConfig {
@@ -360,9 +510,13 @@ class RuleConfig {
     }
     buffer.writeln('ai_config:');
     buffer.writeln('  enabled: ${aiConfig.enabled}');
+    buffer.writeln('  provider: ${_yamlQuote(aiConfig.provider.name)}');
     buffer.writeln('  endpoint: ${_yamlQuote(aiConfig.endpoint)}');
     buffer.writeln('  model: ${_yamlQuote(aiConfig.model)}');
     buffer.writeln('  allow_auto_rename: ${aiConfig.allowAutoRename}');
+    buffer.writeln(
+      '  send_file_snippets_to_cloud: ${aiConfig.sendFileSnippetsToCloud}',
+    );
     buffer.writeln('  timeout_ms: ${aiConfig.timeoutMs}');
     return buffer.toString();
   }

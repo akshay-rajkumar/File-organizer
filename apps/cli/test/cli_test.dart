@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:tidyflow_cli/env_secret_store.dart';
+import 'package:tidyflow_core/tidyflow_core.dart';
 
 import '../bin/tidyflow.dart';
 
@@ -108,6 +110,59 @@ void main() {
       expect(await photo.exists(), isTrue);
       expect(await Directory(p.join(sandbox.path, 'Finance')).exists(), isFalse);
       expect(await Directory(p.join(sandbox.path, 'Images')).exists(), isFalse);
+    });
+
+    test('watch subcommand is completely removed', () {
+      final runner = buildCliRunner(out: StringBuffer(), err: StringBuffer());
+      expect(runner.commands.containsKey('watch'), isFalse);
+      expect(runner.commands.keys, containsAll(['init', 'scan', 'undo']));
+    });
+
+    test('EnvSecretStore reads TIDYFLOW_API_KEY and provider-specific env vars', () async {
+      final specificOnly = EnvSecretStore(environment: {
+        'GEMINI_API_KEY': 'gem-secret',
+        'OPENAI_API_KEY': 'openai-secret',
+        'GROQ_API_KEY': 'groq-secret',
+      });
+      expect(await specificOnly.readApiKey(AiProvider.ollama), isNull);
+      expect(await specificOnly.readApiKey(AiProvider.gemini), 'gem-secret');
+      expect(await specificOnly.readApiKey(AiProvider.openai), 'openai-secret');
+      expect(await specificOnly.readApiKey(AiProvider.groq), 'groq-secret');
+
+      final genericOverride = EnvSecretStore(environment: {
+        'TIDYFLOW_API_KEY': 'override-secret',
+        'GEMINI_API_KEY': 'gem-secret',
+      });
+      expect(
+        await genericOverride.readApiKey(AiProvider.gemini),
+        'override-secret',
+      );
+      expect(
+        await genericOverride.readApiKey(AiProvider.custom),
+        'override-secret',
+      );
+    });
+
+    test('scan accepts --provider option cleanly in dry-run mode', () async {
+      final sample = File(p.join(sandbox.path, 'notes.txt'));
+      await sample.writeAsString('hello');
+      await sample.setLastModified(
+        DateTime.now().subtract(const Duration(minutes: 5)),
+      );
+
+      final out = StringBuffer();
+      final exitCode = await buildCliRunner(out: out, err: StringBuffer()).run([
+        'scan',
+        sandbox.path,
+        '--dry-run',
+        '--ai',
+        '--provider',
+        'gemini',
+        '--data-dir',
+        dataDir.path,
+      ]);
+      expect(exitCode, 0);
+      expect(out.toString(), contains('notes.txt'));
     });
   });
 }
