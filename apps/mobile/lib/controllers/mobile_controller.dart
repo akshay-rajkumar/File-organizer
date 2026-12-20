@@ -978,7 +978,8 @@ class MobileController extends ChangeNotifier {
   }
 
   Future<bool> deleteSingleProposedFile(String sourcePath) async {
-    if (AndroidDirectFsAdapter.isRestrictedSystemPath(sourcePath)) {
+    if (AndroidDirectFsAdapter.isRestrictedSystemPath(sourcePath) ||
+        CleanerGuard.isProtectedPath(sourcePath)) {
       _errorMessage = 'Protected system paths cannot be deleted.';
       notifyListeners();
       return false;
