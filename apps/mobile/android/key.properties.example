@@ -1,4 +1,4 @@
 storePassword=CHANGE_ME_STORE_PASSWORD
 keyPassword=CHANGE_ME_KEY_PASSWORD
 keyAlias=upload
-storeFile=/absolute/path/to/tidyflow-upload-keystore.jks
+storeFile=/absolute/path/to/ordo-upload-keystore.jks

@@ -121,6 +121,8 @@ void main() {
 
     // 1. Single Prominent Disclosure gate when permission is not granted
     expect(find.text('Allow File Access'), findsOneWidget);
+    expect(find.textContaining('Ordo needs All Files Access'), findsOneWidget);
+    expect(find.bySemanticsLabel('Ordo emblem'), findsOneWidget);
     expect(find.text('Continue to Settings'), findsOneWidget);
     expect(find.text('Not Now'), findsOneWidget);
 
@@ -472,9 +474,158 @@ void main() {
     await tester.tap(find.text('photo_orig.bin'));
     await tester.pumpAndSettle();
     expect(controller.cleaner.isSelected(dupOld.path), isFalse);
-    expect(
-      find.text('At least 1 copy is protected per duplicate group.'),
-      findsOneWidget,
-    );
+    expect(find.text('At least 1 copy is protected per duplicate group.'), findsOneWidget);
+  });
+
+  testWidgets('Organize row three-dot menu: File Details sheet, SHA-256 isolate & safe single-file Delete', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory downloadsDir;
+    late Directory supportDir;
+    late MobileController controller;
+    late File samplePdf;
+    late File otherZip;
+    final deletedMediaPaths = <String>[];
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/tidyflow_sandbox/details_del_$suffix');
+      downloadsDir = Directory(p.join(rootSandbox.path, 'Download'));
+      supportDir = Directory('/tmp/tidyflow_sandbox/details_sup_$suffix');
+      await downloadsDir.create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      final oldTime = DateTime.utc(2026, 12, 18, 9, 30, 0);
+      samplePdf = File(p.join(downloadsDir.path, 'tax_report_2026.pdf'));
+      otherZip = File(p.join(downloadsDir.path, 'archive_bundle.zip'));
+      await samplePdf.writeAsString('tax-pdf-bytes');
+      await otherZip.writeAsString('zip-bytes');
+      await samplePdf.setLastModified(oldTime);
+      await otherZip.setLastModified(oldTime);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'downloads',
+                'name': 'Downloads',
+                'path': downloadsDir.path,
+                'exists': true,
+              },
+              {
+                'id': 'root',
+                'name': 'Root',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          case 'notifyFilesDeleted':
+            final raw = (call.arguments as Map)['paths'] as List;
+            deletedMediaPaths.addAll(raw.map((e) => e.toString()));
+            return raw.length;
+          case 'getStorageStats':
+            return {
+              'totalBytes': 128000000000,
+              'availableBytes': 48000000000,
+              'usedBytes': 80000000000,
+            };
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(TidyFlowMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() => controller.scan());
+    await tester.pumpAndSettle();
+    expect(find.text('PROPOSED (2)'), findsOneWidget);
+
+    // Open three-dot menu on first row and check Details + Delete
+    final moreButtons = find.byIcon(CupertinoIcons.ellipsis);
+    expect(moreButtons, findsNWidgets(2));
+    await tester.tap(moreButtons.first);
+    await tester.pumpAndSettle();
+    expect(find.text('Exclude from batch'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    // Open File Manager Details sheet
+    await tester.tap(find.text('Details'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kind'), findsOneWidget);
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.text('Planned Move'), findsOneWidget);
+    expect(find.text('Modified'), findsOneWidget);
+    expect(find.text('Changed / Accessed'), findsOneWidget);
+    expect(find.text('Permissions'), findsOneWidget);
+    expect(find.text('SHA-256 Hash'), findsOneWidget);
+    expect(find.text('Copy Path'), findsOneWidget);
+    expect(find.text('Delete File'), findsOneWidget);
+
+    // Calculate SHA-256 on background isolate if not precomputed
+    if (find.text('Calculate SHA-256').evaluate().isNotEmpty) {
+      await tester.ensureVisible(find.text('Calculate SHA-256'));
+      await tester.tap(find.text('Calculate SHA-256'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.text('Calculate SHA-256'), findsNothing);
+    }
+
+    // Delete File from Details sheet -> Confirmation dialog -> HUD -> closes sheet & removes row
+    await tester.tap(find.text('Delete File'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete File?'), findsOneWidget);
+    expect(find.textContaining('cannot be undone'), findsOneWidget);
+
+    await tester.tap(find.text('Delete').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Deleting...'), findsOneWidget);
+
+    for (var i = 0; i < 30 && find.text('Cleaned').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(controller.currentPlan!.operations, hasLength(1));
+    expect(find.text('Cleaned'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    expect(find.text('PROPOSED (1)'), findsOneWidget);
+    expect(find.text('Delete File'), findsNothing);
+    expect(samplePdf.existsSync() && otherZip.existsSync(), isFalse);
+    expect(deletedMediaPaths, isNotEmpty);
   });
 }

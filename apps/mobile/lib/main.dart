@@ -16,9 +16,10 @@ Future<void> main() async {
       systemNavigationBarDividerColor: Colors.transparent,
     ),
   );
-  await LiquidGlassWidgets.initialize();
-
-  final storagePaths = await AndroidStoragePaths.resolve();
+  final (_, storagePaths) = await (
+    LiquidGlassWidgets.initialize(),
+    AndroidStoragePaths.resolve(),
+  ).wait;
   final controller = MobileController(storagePaths: storagePaths);
   await controller.initialize();
 

@@ -23,14 +23,14 @@ class _IosCleanTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cleaner = controller.cleaner;
-    final isDark = controller.isDarkMode;
-    final reduceTransparency = controller.reduceTransparency;
-    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
     final topPad = MediaQuery.paddingOf(context).top + 48.0;
 
     return ListenableBuilder(
-      listenable: cleaner,
+      listenable: Listenable.merge([controller, cleaner]),
       builder: (context, _) {
+        final isDark = controller.isDarkMode;
+        final reduceTransparency = controller.reduceTransparency;
+        final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
         final result = cleaner.scanResult;
         final breakdown = cleaner.overviewBreakdown;
 
@@ -73,7 +73,7 @@ class _IosCleanTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Grant All Files Access so TidyFlow can detect duplicates, temporary clutter, and large files locally on your device.',
+                          'Grant All Files Access so Ordo can detect duplicates, temporary clutter, and large files locally on your device.',
                           style: _IosTypography.secondary(isDark),
                         ),
                         const SizedBox(height: 16),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -133,6 +134,33 @@ class MobileController extends ChangeNotifier {
   List<HistoryIndexEntry> _historyEntries = const [];
   final Map<String, BatchLog> _batchCache = {};
 
+  late final ValueNotifier<({bool isDarkMode, bool reduceTransparency})>
+      appearanceListenable = ValueNotifier(
+    (isDarkMode: _isDarkMode, reduceTransparency: _reduceTransparency),
+  );
+
+  ExecutionPlan? _cachedFilteredPlan;
+  int _cachedFilteredSegment = -1;
+  String _cachedFilteredQuery = '';
+  List<MoveOperation> _cachedFilteredOps = const [];
+  int? _cachedSelectedActionableCount;
+
+  @override
+  void notifyListeners() {
+    _cachedSelectedActionableCount = null;
+    super.notifyListeners();
+  }
+
+  void _syncAppearanceNotifier() {
+    final next = (
+      isDarkMode: _isDarkMode,
+      reduceTransparency: _reduceTransparency,
+    );
+    if (appearanceListenable.value != next) {
+      appearanceListenable.value = next;
+    }
+  }
+
   RuleConfig get config => _config;
   bool get hasAllFilesAccess => _hasAllFilesAccess;
   bool get disclosureDeferred => _disclosureDeferred;
@@ -238,8 +266,14 @@ class MobileController extends ChangeNotifier {
     final plan = _currentPlan;
     if (plan == null) return const [];
 
+    if (identical(_cachedFilteredPlan, plan) &&
+        _cachedFilteredSegment == _filterSegmentIndex &&
+        _cachedFilteredQuery == _searchQuery) {
+      return _cachedFilteredOps;
+    }
+
     final query = _searchQuery.trim().toLowerCase();
-    return plan.operations.where((op) {
+    final computed = plan.operations.where((op) {
       final matchesSegment = switch (_filterSegmentIndex) {
         1 => op.action == OperationAction.move ||
             op.action == OperationAction.archive,
@@ -257,26 +291,43 @@ class MobileController extends ChangeNotifier {
       }
       return true;
     }).toList(growable: false);
+
+    _cachedFilteredPlan = plan;
+    _cachedFilteredSegment = _filterSegmentIndex;
+    _cachedFilteredQuery = _searchQuery;
+    _cachedFilteredOps = computed;
+    return computed;
   }
 
   int get selectedActionableCount {
+    final cached = _cachedSelectedActionableCount;
+    if (cached != null) return cached;
     final plan = _currentPlan;
     if (plan == null) return 0;
-    return plan.actionableOperations
-        .where((op) => _selectedSourcePaths.contains(op.sourcePath))
-        .length;
+    var count = 0;
+    for (final op in plan.actionableOperations) {
+      if (_selectedSourcePaths.contains(op.sourcePath)) {
+        count++;
+      }
+    }
+    _cachedSelectedActionableCount = count;
+    return count;
   }
 
   Future<void> initialize() async {
-    await _loadUiPreferences();
-    await loadRulesFromDisk();
-    await refreshStoredApiKeyState();
-    await _loadStandardDirectories();
-    await refreshAllFilesAccess();
+    await Future.wait([
+      _loadUiPreferences(),
+      loadRulesFromDisk(),
+      refreshStoredApiKeyState(),
+      _loadStandardDirectories(),
+      refreshAllFilesAccess(),
+    ]);
     await refreshHistory();
     if (_hasAllFilesAccess) {
-      await refreshActiveDirectorySummary();
-      await cleaner.refreshStorageStats();
+      await Future.wait([
+        refreshActiveDirectorySummary(),
+        cleaner.refreshStorageStats(),
+      ]);
     }
   }
 
@@ -292,6 +343,7 @@ class MobileController extends ChangeNotifier {
         if (decoded['reduceTransparency'] is bool) {
           _reduceTransparency = decoded['reduceTransparency'] as bool;
         }
+        _syncAppearanceNotifier();
         final savedDir = decoded['targetDirectory'];
         if (savedDir is String &&
             savedDir.trim().isNotEmpty &&
@@ -323,6 +375,7 @@ class MobileController extends ChangeNotifier {
   void setDarkMode(bool value) {
     if (_isDarkMode == value) return;
     _isDarkMode = value;
+    _syncAppearanceNotifier();
     _saveUiPreferences();
     notifyListeners();
   }
@@ -330,6 +383,7 @@ class MobileController extends ChangeNotifier {
   void setReduceTransparency(bool value) {
     if (_reduceTransparency == value) return;
     _reduceTransparency = value;
+    _syncAppearanceNotifier();
     _saveUiPreferences();
     notifyListeners();
   }
@@ -916,20 +970,81 @@ class MobileController extends ChangeNotifier {
     }
   }
 
+  Future<String?> computeFileSha256(String sourcePath) async {
+    if (AndroidDirectFsAdapter.isRestrictedSystemPath(sourcePath)) {
+      return null;
+    }
+    return _fs.computeSha256(sourcePath);
+  }
+
+  Future<bool> deleteSingleProposedFile(String sourcePath) async {
+    if (AndroidDirectFsAdapter.isRestrictedSystemPath(sourcePath)) {
+      _errorMessage = 'Protected system paths cannot be deleted.';
+      notifyListeners();
+      return false;
+    }
+
+    _errorMessage = null;
+    try {
+      await Isolate.run(() {
+        final file = File(sourcePath);
+        if (!file.existsSync()) {
+          throw const FileSystemException('File does not exist');
+        }
+        final stat = file.statSync();
+        if (stat.type == FileSystemEntityType.link) {
+          throw const FileSystemException('Refused deleting symlink');
+        }
+        file.deleteSync();
+      });
+
+      try {
+        await _bridge.notifyFilesDeleted([sourcePath]);
+      } catch (_) {
+        // MediaStore refresh is best-effort.
+      }
+
+      final plan = _currentPlan;
+      if (plan != null) {
+        final remainingOps = plan.operations
+            .where((op) => op.sourcePath != sourcePath)
+            .toList(growable: false);
+        _currentPlan = ExecutionPlan(
+          planId: plan.planId,
+          targetDirectory: plan.targetDirectory,
+          createdAt: plan.createdAt,
+          operations: List<MoveOperation>.unmodifiable(remainingOps),
+        );
+      }
+      _selectedSourcePaths.remove(sourcePath);
+      _activeSummary = await _fs.computeDirectorySummary(_targetDirectory);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _errorMessage = 'Could not delete file: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> refreshHistory() async {
     _historyEntries = await _historyStore.listIndex();
-    for (final entry in _historyEntries) {
-      if (!_batchCache.containsKey(entry.batchId)) {
-        final batch = await _historyStore.getBatch(entry.batchId);
-        if (batch != null) {
-          _batchCache[entry.batchId] = batch;
-        }
-      }
-    }
+    final activeIds = _historyEntries.map((e) => e.batchId).toSet();
+    _batchCache.removeWhere((id, _) => !activeIds.contains(id));
     notifyListeners();
   }
 
   BatchLog? getBatchDetails(String batchId) => _batchCache[batchId];
+
+  Future<BatchLog?> loadBatchDetails(String batchId) async {
+    final cached = _batchCache[batchId];
+    if (cached != null) return cached;
+    final loaded = await _historyStore.getBatch(batchId);
+    if (loaded != null) {
+      _batchCache[batchId] = loaded;
+    }
+    return loaded;
+  }
 
   String friendlyDirectoryLabel(String targetDir) {
     final matching = _standardDirectories
@@ -990,6 +1105,7 @@ class MobileController extends ChangeNotifier {
 
   @override
   void dispose() {
+    appearanceListenable.dispose();
     cleaner.dispose();
     super.dispose();
   }

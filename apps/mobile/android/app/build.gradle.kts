@@ -15,7 +15,8 @@ if (hasKeystoreProperties) {
 }
 
 android {
-    namespace = "com.tidyflow.tidyflow_mobile"
+    // TODO_SET_UNIQUE_APPLICATION_ID: confirm package ID uniqueness before first Google Play upload.
+    namespace = "com.ordo.filecleaner"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -25,7 +26,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tidyflow.tidyflow_mobile"
+        // TODO_SET_UNIQUE_APPLICATION_ID: confirm applicationId uniqueness before first Google Play upload.
+        applicationId = "com.ordo.filecleaner"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode

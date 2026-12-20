@@ -1,4 +1,4 @@
-# tidyflow_mobile
+# Ordo — Smart File & Storage Cleaner (`apps/mobile`)
 
 A new Flutter project.
 

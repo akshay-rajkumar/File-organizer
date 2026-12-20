@@ -1,4 +1,4 @@
-package com.tidyflow.tidyflow_mobile
+package com.ordo.filecleaner
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge

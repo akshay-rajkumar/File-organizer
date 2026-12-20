@@ -1,5 +1,5 @@
 name: tidyflow_mobile
-description: "TidyFlow — Safe, local-first smart file organizer for Android."
+description: "Ordo: Smart File & Storage Cleaner — Safe, local-first file organizer and storage cleaner for Android."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -24,10 +24,21 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   crypto: ^3.0.6
+  flutter_launcher_icons: ^0.14.3
   flutter_lints: ^6.0.0
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/branding/ordo_icon_legacy.png"
+  adaptive_icon_background: "#0E1A2A"
+  adaptive_icon_foreground: "assets/branding/ordo_icon.png"
+  adaptive_icon_monochrome: "assets/branding/ordo_monochrome.png"
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/ordo_icon.png
   fonts:
     - family: Inter
       fonts:

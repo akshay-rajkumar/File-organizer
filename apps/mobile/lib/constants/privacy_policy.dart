@@ -2,25 +2,25 @@
 const String kPrivacyPolicyUrl = 'TODO_SET_PRIVACY_POLICY_URL';
 
 const String kAllFilesDisclosureText =
-    'TidyFlow needs All Files Access to organize folders, detect duplicate, '
-    'large, and junk files, and clean user-selected clutter locally on your '
-    'device. Everything runs 100% on-device—folder sorting is undoable, and '
-    'cleaner deletions always require your explicit confirmation.';
+    'Ordo needs All Files Access to organize folders, detect duplicate, '
+    'large, and junk files, and undo changes directly on your device. '
+    'All file sorting and cleaning run 100% locally—Ordo never deletes '
+    'files without your confirmation.';
 
 const String kCloudAiDisclosureText =
     'Optional Cloud AI sends only file names and extensions (and short plain-text '
     'snippets only if you explicitly enable "Send text snippets to cloud AI") directly '
-    'over HTTPS to your chosen AI provider using your personal API key. TidyFlow '
+    'over HTTPS to your chosen AI provider using your personal API key. Ordo '
     'operates no servers, collects no analytics, and never uploads your files.';
 
 const String kPrivacyPolicyBody = '''
-TidyFlow Privacy Summary
+Ordo Privacy Summary
 
 1. Local-First All Files Access
-TidyFlow uses All Files Access solely to organize shared folders (such as Downloads and Documents), detect exact SHA-256 duplicate, large, and temporary clutter files, and clean user-selected items locally on your device. Protected system directories (/Android/data, /Android/obb, /Android/sandbox), .nomedia sentinels, and files modified within the last 60 seconds are strictly excluded.
+Ordo uses All Files Access solely to organize shared folders (such as Downloads and Documents), detect exact SHA-256 duplicate, large, and temporary clutter files, and clean user-selected items locally on your device. Protected system directories (/Android/data, /Android/obb, /Android/sandbox), .nomedia sentinels, and files modified within the last 60 seconds are strictly excluded.
 
 2. Zero Telemetry & Zero Cloud Backups
-TidyFlow contains no ads, analytics SDKs, or tracking beacons. Android auto-backup and device-transfer backups are disabled so rules, history logs, and keys stay strictly on your device.
+Ordo contains no ads, analytics SDKs, or tracking beacons. Android auto-backup and device-transfer backups are disabled so rules, history logs, and keys stay strictly on your device.
 
 3. Optional Cloud AI (Bring Your Own Key)
 Cloud AI classification is off by default. When enabled:
