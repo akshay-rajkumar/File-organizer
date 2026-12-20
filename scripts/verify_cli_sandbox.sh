@@ -8,13 +8,13 @@ if command -v mise >/dev/null 2>&1; then
   eval "$(mise env -s bash)"
 fi
 
-CLI_BIN="$ROOT_DIR/apps/cli/build/tidyflow"
+CLI_BIN="$ROOT_DIR/apps/cli/build/ordo"
 mkdir -p "$ROOT_DIR/apps/cli/build"
-dart compile exe "$ROOT_DIR/apps/cli/bin/tidyflow.dart" -o "$CLI_BIN"
+dart compile exe "$ROOT_DIR/apps/cli/bin/ordo.dart" -o "$CLI_BIN"
 
-SB="/tmp/tidyflow_sandbox/phase2_cli"
-DD="/tmp/tidyflow_sandbox/phase2_data"
-CFG="/tmp/tidyflow_sandbox/phase2_cfg/rules.yaml"
+SB="/tmp/ordo_sandbox/phase2_cli"
+DD="/tmp/ordo_sandbox/phase2_data"
+CFG="/tmp/ordo_sandbox/phase2_cfg/rules.yaml"
 rm -rf "$SB" "$DD" "$(dirname "$CFG")"
 mkdir -p "$SB" "$DD"
 
@@ -67,4 +67,4 @@ AFTER_UNDO="$(find "$SB" -maxdepth 3 | sort)"
 test "$INITIAL_SNAPSHOT" = "$AFTER_UNDO"
 echo "Verified: undo restored exact initial directory state."
 
-rm -rf /tmp/tidyflow_sandbox
+rm -rf /tmp/ordo_sandbox

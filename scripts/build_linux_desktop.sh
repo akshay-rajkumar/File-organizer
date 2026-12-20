@@ -14,7 +14,7 @@ if ! command -v clang++ >/dev/null 2>&1; then
     echo "Error: neither system clang++ nor mise clang-22 found." >&2
     exit 1
   fi
-  SHIM_DIR="$(mktemp -d /tmp/tidyflow_clang_shim.XXXXXX)"
+  SHIM_DIR="$(mktemp -d /tmp/ordo_clang_shim.XXXXXX)"
   trap 'rm -rf "$SHIM_DIR"' EXIT
 
   write_shim() {

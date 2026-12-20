@@ -3,22 +3,22 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'package:tidyflow_cli/env_secret_store.dart';
-import 'package:tidyflow_core/tidyflow_core.dart';
+import 'package:ordo_cli/env_secret_store.dart';
+import 'package:ordo_core/ordo_core.dart';
 
-import '../bin/tidyflow.dart';
+import '../bin/ordo.dart';
 
 void main() {
-  group('tidyflow CLI', () {
+  group('ordo CLI', () {
     late Directory sandbox;
     late Directory dataDir;
     late Directory configDir;
 
     setUp(() async {
       final suffix = DateTime.now().microsecondsSinceEpoch;
-      sandbox = Directory('/tmp/tidyflow_sandbox/cli_test_$suffix');
-      dataDir = Directory('/tmp/tidyflow_sandbox/cli_data_$suffix');
-      configDir = Directory('/tmp/tidyflow_sandbox/cli_cfg_$suffix');
+      sandbox = Directory('/tmp/ordo_sandbox/cli_test_$suffix');
+      dataDir = Directory('/tmp/ordo_sandbox/cli_data_$suffix');
+      configDir = Directory('/tmp/ordo_sandbox/cli_cfg_$suffix');
       await sandbox.create(recursive: true);
       await dataDir.create(recursive: true);
       await configDir.create(recursive: true);
@@ -118,7 +118,7 @@ void main() {
       expect(runner.commands.keys, containsAll(['init', 'scan', 'undo']));
     });
 
-    test('EnvSecretStore reads TIDYFLOW_API_KEY and provider-specific env vars', () async {
+    test('EnvSecretStore reads ORDO_API_KEY and provider-specific env vars', () async {
       final specificOnly = EnvSecretStore(environment: {
         'GEMINI_API_KEY': 'gem-secret',
         'OPENAI_API_KEY': 'openai-secret',
@@ -130,7 +130,7 @@ void main() {
       expect(await specificOnly.readApiKey(AiProvider.groq), 'groq-secret');
 
       final genericOverride = EnvSecretStore(environment: {
-        'TIDYFLOW_API_KEY': 'override-secret',
+        'ORDO_API_KEY': 'override-secret',
         'GEMINI_API_KEY': 'gem-secret',
       });
       expect(

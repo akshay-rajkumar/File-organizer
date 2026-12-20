@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tidyflow_android/tidyflow_android.dart';
+import 'package:ordo_android/ordo_android.dart';
 
 import 'controllers/mobile_controller.dart';
-import 'ui/tidyflow_mobile_app.dart';
+import 'ui/ordo_mobile_app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,5 +23,5 @@ Future<void> main() async {
   final controller = MobileController(storagePaths: storagePaths);
   await controller.initialize();
 
-  runApp(TidyFlowMobileApp(controller: controller));
+  runApp(OrdoMobileApp(controller: controller));
 }

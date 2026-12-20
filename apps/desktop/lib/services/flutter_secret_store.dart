@@ -1,10 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:tidyflow_core/tidyflow_core.dart';
+import 'package:ordo_core/ordo_core.dart';
 
 /// OS-keyring-backed [SecretStorePort] using `flutter_secure_storage`.
-/// Keys are stored under `tidyflow_api_key_<provider.name>` and never written
-/// to `rules.yaml`.
+/// Keys are stored under `ordo_api_key_<provider.name>` (with fallback read
+/// from legacy `tidyflow_api_key_<provider.name>`) and never written to
+/// `rules.yaml`.
 class FlutterSecretStore implements SecretStorePort {
   FlutterSecretStore({FlutterSecureStorage? storage})
       : _storage = storage ?? const FlutterSecureStorage();
@@ -15,6 +16,9 @@ class FlutterSecretStore implements SecretStorePort {
   String? get lastWarning => _lastWarning;
 
   static String storageKeyFor(AiProvider provider) =>
+      'ordo_api_key_${provider.name}';
+
+  static String _legacyStorageKeyFor(AiProvider provider) =>
       'tidyflow_api_key_${provider.name}';
 
   @override
@@ -24,7 +28,10 @@ class FlutterSecretStore implements SecretStorePort {
       return null;
     }
     try {
-      final raw = await _storage.read(key: storageKeyFor(provider));
+      var raw = await _storage.read(key: storageKeyFor(provider));
+      if (raw == null || raw.trim().isEmpty) {
+        raw = await _storage.read(key: _legacyStorageKeyFor(provider));
+      }
       _lastWarning = null;
       final trimmed = raw?.trim();
       return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
@@ -46,11 +53,13 @@ class FlutterSecretStore implements SecretStorePort {
     try {
       if (trimmed.isEmpty) {
         await _storage.delete(key: storageKeyFor(provider));
+        await _storage.delete(key: _legacyStorageKeyFor(provider));
       } else {
         await _storage.write(
           key: storageKeyFor(provider),
           value: trimmed,
         );
+        await _storage.delete(key: _legacyStorageKeyFor(provider));
       }
       _lastWarning = null;
     } on PlatformException catch (e) {
@@ -68,6 +77,7 @@ class FlutterSecretStore implements SecretStorePort {
   Future<void> deleteApiKey(AiProvider provider) async {
     try {
       await _storage.delete(key: storageKeyFor(provider));
+      await _storage.delete(key: _legacyStorageKeyFor(provider));
       _lastWarning = null;
     } on PlatformException catch (e) {
       _lastWarning =

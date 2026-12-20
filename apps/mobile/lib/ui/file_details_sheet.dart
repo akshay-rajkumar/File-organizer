@@ -1,4 +1,4 @@
-part of 'tidyflow_mobile_app.dart';
+part of 'ordo_mobile_app.dart';
 
 Future<bool> _confirmAndDeleteProposedFile({
   required BuildContext context,

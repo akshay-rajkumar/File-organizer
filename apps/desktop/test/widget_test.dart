@@ -6,10 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
-import 'package:tidyflow_core/tidyflow_core.dart';
-import 'package:tidyflow_desktop/controllers/tidyflow_controller.dart';
-import 'package:tidyflow_desktop/ui/tidyflow_app.dart';
-import 'package:tidyflow_linux/tidyflow_linux.dart';
+import 'package:ordo_core/ordo_core.dart';
+import 'package:ordo_desktop/controllers/ordo_controller.dart';
+import 'package:ordo_desktop/ui/ordo_app.dart';
+import 'package:ordo_linux/ordo_linux.dart';
 
 class _NoopNotifier implements NotifierPort {
   @override
@@ -21,7 +21,7 @@ void main() {
     await LiquidGlassWidgets.initialize();
   });
 
-  testWidgets('TidyFlow macOS-style desktop UI renders crisply at 1024x680 and 1920x1080', (tester) async {
+  testWidgets('Ordo macOS-style desktop UI renders crisply at 1024x680 and 1920x1080', (tester) async {
     tester.view.physicalSize = const Size(1024, 680);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -31,14 +31,14 @@ void main() {
     late Directory configDir;
     late File invoice;
     late File duplicateCopy;
-    late TidyFlowController controller;
+    late OrdoController controller;
     late InMemorySecretStore secretStore;
 
     await tester.runAsync(() async {
       final suffix = DateTime.now().microsecondsSinceEpoch;
-      sandbox = Directory('/tmp/tidyflow_sandbox/desktop_mac_$suffix');
-      dataDir = Directory('/tmp/tidyflow_sandbox/desktop_mac_data_$suffix');
-      configDir = Directory('/tmp/tidyflow_sandbox/desktop_mac_cfg_$suffix');
+      sandbox = Directory('/tmp/ordo_sandbox/desktop_mac_$suffix');
+      dataDir = Directory('/tmp/ordo_sandbox/desktop_mac_data_$suffix');
+      configDir = Directory('/tmp/ordo_sandbox/desktop_mac_cfg_$suffix');
       await sandbox.create(recursive: true);
       await dataDir.create(recursive: true);
       await configDir.create(recursive: true);
@@ -53,12 +53,12 @@ void main() {
 
       final fs = LinuxFileSystemAdapter();
       final xdg = XdgPaths(environment: {
-        'HOME': '/tmp/tidyflow_sandbox',
+        'HOME': '/tmp/ordo_sandbox',
         'XDG_CONFIG_HOME': configDir.path,
         'XDG_DATA_HOME': dataDir.path,
       });
       secretStore = InMemorySecretStore();
-      controller = TidyFlowController(
+      controller = OrdoController(
         fs: fs,
         notifier: _NoopNotifier(),
         xdgPaths: xdg,
@@ -86,11 +86,11 @@ void main() {
       });
     });
 
-    await tester.pumpWidget(TidyFlowApp(controller: controller));
+    await tester.pumpWidget(OrdoApp(controller: controller));
     await tester.pumpAndSettle();
 
     // Sidebar 3 tabs + no Watch Mode + no debug double-underline
-    expect(find.text('TidyFlow'), findsOneWidget);
+    expect(find.text('Ordo'), findsOneWidget);
     expect(find.text('Organize'), findsOneWidget);
     expect(find.text('History & Undo'), findsOneWidget);
     expect(find.text('Rules & AI'), findsOneWidget);
@@ -187,11 +187,11 @@ void main() {
 
     // Verify preferences persist across controller re-initialization
     await tester.runAsync(() async {
-      final reloaded = TidyFlowController(
+      final reloaded = OrdoController(
         fs: LinuxFileSystemAdapter(),
         notifier: _NoopNotifier(),
         xdgPaths: XdgPaths(environment: {
-          'HOME': '/tmp/tidyflow_sandbox',
+          'HOME': '/tmp/ordo_sandbox',
           'XDG_CONFIG_HOME': configDir.path,
           'XDG_DATA_HOME': dataDir.path,
         }),

@@ -7,8 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
-import 'package:tidyflow_android/tidyflow_android.dart';
-import 'package:tidyflow_core/tidyflow_core.dart';
+import 'package:ordo_android/ordo_android.dart';
+import 'package:ordo_core/ordo_core.dart';
 
 import 'cleaner_controller.dart';
 

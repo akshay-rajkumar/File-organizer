@@ -1,5 +1,5 @@
-name: tidyflow_cli
-description: Standalone Dart CLI for TidyFlow smart file organizer.
+name: ordo_cli
+description: Standalone Dart CLI for Ordo smart file organizer.
 version: 0.1.0
 publish_to: none
 
@@ -9,13 +9,13 @@ environment:
 dependencies:
   args: ^2.6.0
   path: ^1.9.0
-  tidyflow_core:
-    path: ../../packages/tidyflow_core
-  tidyflow_linux:
-    path: ../../packages/tidyflow_linux
+  ordo_core:
+    path: ../../packages/ordo_core
+  ordo_linux:
+    path: ../../packages/ordo_linux
 
 executables:
-  tidyflow: tidyflow
+  ordo: ordo
 
 dev_dependencies:
   lints: ^5.0.0

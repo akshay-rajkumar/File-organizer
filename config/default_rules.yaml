@@ -1,5 +1,4 @@
-# TidyFlow Default Rules Configuration
-# Phase 1: Linux
+# Ordo Default Rules Configuration
 
 min_file_age_seconds: 5
 ignore_hidden_files: true

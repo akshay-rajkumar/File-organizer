@@ -1,5 +1,5 @@
-name: tidyflow_desktop
-description: "TidyFlow — Local-first smart file organizer Linux Desktop GUI."
+name: ordo_desktop
+description: "Ordo — Local-first smart file organizer Linux Desktop GUI."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -17,10 +17,10 @@ dependencies:
   liquid_glass_widgets: ^1.31.0
   material_ui: ^1.1.0
   path: ^1.9.0
-  tidyflow_core:
-    path: ../../packages/tidyflow_core
-  tidyflow_linux:
-    path: ../../packages/tidyflow_linux
+  ordo_core:
+    path: ../../packages/ordo_core
+  ordo_linux:
+    path: ../../packages/ordo_linux
 
 dev_dependencies:
   flutter_test:

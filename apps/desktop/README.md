@@ -1,4 +1,4 @@
-# tidyflow_desktop
+# ordo_desktop
 
 A new Flutter project.
 

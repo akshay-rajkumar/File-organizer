@@ -6,17 +6,17 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
-import 'package:tidyflow_android/tidyflow_android.dart';
-import 'package:tidyflow_core/tidyflow_core.dart';
-import 'package:tidyflow_mobile/controllers/mobile_controller.dart';
-import 'package:tidyflow_mobile/ui/tidyflow_mobile_app.dart';
+import 'package:ordo_android/ordo_android.dart';
+import 'package:ordo_core/ordo_core.dart';
+import 'package:ordo_mobile/controllers/mobile_controller.dart';
+import 'package:ordo_mobile/ui/ordo_mobile_app.dart';
 
 void main() {
   setUpAll(() async {
     await LiquidGlassWidgets.initialize();
   });
 
-  testWidgets('TidyFlow Android All Files Access, Prominent Disclosure, Folder Browser, iOS Liquid Glass & Undo flow', (tester) async {
+  testWidgets('Ordo Android All Files Access, Prominent Disclosure, Folder Browser, iOS Liquid Glass & Undo flow', (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -116,7 +116,7 @@ void main() {
       });
     });
 
-    await tester.pumpWidget(TidyFlowMobileApp(controller: controller));
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
     await tester.pumpAndSettle();
 
     // 1. Single Prominent Disclosure gate when permission is not granted
@@ -396,7 +396,7 @@ void main() {
       });
     });
 
-    await tester.pumpWidget(TidyFlowMobileApp(controller: controller));
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
     await tester.pumpAndSettle();
 
     // Switch to Clean tab (index 1)
@@ -558,7 +558,7 @@ void main() {
       });
     });
 
-    await tester.pumpWidget(TidyFlowMobileApp(controller: controller));
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
     await tester.pumpAndSettle();
 
     await tester.runAsync(() => controller.scan());

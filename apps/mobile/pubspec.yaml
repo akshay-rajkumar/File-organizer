@@ -1,4 +1,4 @@
-name: tidyflow_mobile
+name: ordo_mobile
 description: "Ordo: Smart File & Storage Cleaner — Safe, local-first file organizer and storage cleaner for Android."
 publish_to: 'none'
 version: 1.0.0+1
@@ -15,10 +15,10 @@ dependencies:
   liquid_glass_widgets: ^1.31.0
   material_ui: ^1.1.0
   path: ^1.9.0
-  tidyflow_android:
-    path: ../../packages/tidyflow_android
-  tidyflow_core:
-    path: ../../packages/tidyflow_core
+  ordo_android:
+    path: ../../packages/ordo_android
+  ordo_core:
+    path: ../../packages/ordo_core
 
 dev_dependencies:
   flutter_test:

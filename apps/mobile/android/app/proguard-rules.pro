@@ -7,9 +7,10 @@
 -keep class io.flutter.embedding.** { *; }
 -dontwarn io.flutter.embedding.**
 
-# Ordo / TidyFlow Android SAF plugin (MethodChannel reflection/binding)
--keep class com.tidyflow.android.** { *; }
+# Ordo Android storage plugin (MethodChannel reflection/binding)
+-keep class com.ordo.android.** { *; }
 -keep class com.ordo.filecleaner.** { *; }
+-keep class io.github.akshayrajkumar.ordo.** { *; }
 
 # flutter_secure_storage & KeyStore / Tink / BouncyCastle compatibility
 -keep class com.it_nomads.fluttersecurestorage.** { *; }

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:tidyflow_android/tidyflow_android.dart';
-import 'package:tidyflow_core/tidyflow_core.dart';
+import 'package:ordo_android/ordo_android.dart';
+import 'package:ordo_core/ordo_core.dart';
 
 const int _kMinSelectableLargeThresholdBytes = 25 * 1024 * 1024;
 const int kDefaultLargeFileThresholdBytes = 50 * 1024 * 1024;
