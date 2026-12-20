@@ -1,9 +1,9 @@
 import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as p;
 
 import '../models/file_entry.dart';
 import '../models/move_operation.dart';
 import '../ports/file_system_adapter.dart';
+import '../utils/virtual_path.dart';
 
 class CandidateMove {
   const CandidateMove({
@@ -29,6 +29,13 @@ class DuplicateDetector {
   final FileSystemAdapter fs;
 
   Future<String> computeSha256(String path) async {
+    final currentFs = fs;
+    if (currentFs is NativeHashFileSystemAdapter) {
+      final nativeDigest = await currentFs.computeSha256(path);
+      if (nativeDigest != null && nativeDigest.isNotEmpty) {
+        return nativeDigest.toLowerCase();
+      }
+    }
     final stream = await fs.openRead(path);
     final digest = await sha256.bind(stream).first;
     return digest.toString();
@@ -52,7 +59,7 @@ class DuplicateDetector {
 
     final byCategoryDir = <String, List<CandidateMove>>{};
     for (final candidate in candidates) {
-      final categoryDir = p.join(targetDir, candidate.targetCategory);
+      final categoryDir = VirtualPath.join(targetDir, candidate.targetCategory);
       byCategoryDir.putIfAbsent(categoryDir, () => []).add(candidate);
     }
 
@@ -65,7 +72,7 @@ class DuplicateDetector {
       return entries;
     }
 
-    final duplicatesDir = p.join(targetDir, 'Duplicates');
+    final duplicatesDir = VirtualPath.join(targetDir, 'Duplicates');
     final existingDuplicates = await listExisting(duplicatesDir);
     final occupiedPaths = <String>{
       for (final dup in existingDuplicates) dup.path,
@@ -109,10 +116,10 @@ class DuplicateDetector {
     final results = <MoveOperation>[];
 
     for (final candidate in candidates) {
-      final categoryDir = p.join(targetDir, candidate.targetCategory);
+      final categoryDir = VirtualPath.join(targetDir, candidate.targetCategory);
       final sizeGroup = sizeGroupsByCategory[categoryDir]!;
       final existingInCategory = existingByCategory[categoryDir]!;
-      final desiredPath = p.join(categoryDir, candidate.targetFilename);
+      final desiredPath = VirtualPath.join(categoryDir, candidate.targetFilename);
 
       final hasSizePeers = (sizeGroup[candidate.entry.sizeBytes]?.length ?? 0) > 1;
       final hasNameCollision = occupiedPaths.contains(desiredPath);
@@ -196,7 +203,7 @@ class DuplicateDetector {
     String filename,
     Set<String> occupiedPaths,
   ) {
-    final initial = p.join(directory, filename);
+    final initial = VirtualPath.join(directory, filename);
     if (!occupiedPaths.contains(initial)) {
       return initial;
     }
@@ -208,7 +215,7 @@ class DuplicateDetector {
 
     var counter = 1;
     while (true) {
-      final candidate = p.join(directory, '$stem ($counter)$ext');
+      final candidate = VirtualPath.join(directory, '$stem ($counter)$ext');
       if (!occupiedPaths.contains(candidate)) {
         return candidate;
       }

@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/batch_log.dart';
 import '../ports/file_system_adapter.dart';
+import '../utils/virtual_path.dart';
 
 class HistoryIndexEntry {
   const HistoryIndexEntry({
@@ -76,7 +77,7 @@ class HistoryStore {
   String _batchPath(String batchId) => p.join(dataDirectory, '$batchId.json');
 
   Future<void> saveBatch(BatchLog log) async {
-    await fs.ensureDirectory(dataDirectory);
+    await Directory(dataDirectory).create(recursive: true);
 
     final batchFile = File(_batchPath(log.batchId));
     await batchFile.writeAsString(
@@ -176,7 +177,7 @@ class HistoryStore {
         }
 
         final restoreTarget = await _resolveRestoreTarget(move.sourcePath);
-        await fs.ensureDirectory(p.dirname(restoreTarget));
+        await fs.ensureDirectory(VirtualPath.dirname(restoreTarget));
         await fs.moveFile(move.destinationPath, restoreTarget);
         undoMoves.add(
           ExecutedMove(
@@ -233,8 +234,8 @@ class HistoryStore {
       return originalSourcePath;
     }
 
-    final dir = p.dirname(originalSourcePath);
-    final filename = p.basename(originalSourcePath);
+    final dir = VirtualPath.dirname(originalSourcePath);
+    final filename = VirtualPath.basename(originalSourcePath);
     final dotIndex = filename.lastIndexOf('.');
     final hasExt = dotIndex > 0;
     final stem = hasExt ? filename.substring(0, dotIndex) : filename;
@@ -242,7 +243,7 @@ class HistoryStore {
 
     var counter = 1;
     while (true) {
-      final candidate = p.join(dir, '$stem (restored $counter)$ext');
+      final candidate = VirtualPath.join(dir, '$stem (restored $counter)$ext');
       if (!await fs.exists(candidate)) {
         return candidate;
       }
@@ -251,7 +252,7 @@ class HistoryStore {
   }
 
   Future<void> _saveIndex(List<HistoryIndexEntry> entries) async {
-    await fs.ensureDirectory(dataDirectory);
+    await Directory(dataDirectory).create(recursive: true);
     final file = File(_indexPath);
     await file.writeAsString(
       const JsonEncoder.withIndent('  ')

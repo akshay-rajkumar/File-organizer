@@ -1,3 +1,4 @@
+export 'cleaner/cleaner.dart';
 export 'engine/ai_classifier.dart';
 export 'engine/duplicate_detector.dart';
 export 'engine/executor.dart';
@@ -15,3 +16,4 @@ export 'models/rule_config.dart';
 export 'ports/file_system_adapter.dart';
 export 'ports/notifier_port.dart';
 export 'ports/secret_store_port.dart';
+export 'utils/virtual_path.dart';

@@ -1,0 +1,37 @@
+name: tidyflow_mobile
+description: "TidyFlow — Safe, local-first smart file organizer for Android."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  cupertino_ui: ^1.1.0
+  http: ^1.2.2
+  liquid_glass_widgets: ^1.31.0
+  material_ui: ^1.1.0
+  path: ^1.9.0
+  tidyflow_android:
+    path: ../../packages/tidyflow_android
+  tidyflow_core:
+    path: ../../packages/tidyflow_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  crypto: ^3.0.6
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

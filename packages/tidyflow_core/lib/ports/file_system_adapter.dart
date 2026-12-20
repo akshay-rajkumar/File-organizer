@@ -10,3 +10,16 @@ abstract class FileSystemAdapter {
   Future<void> deleteEmptyDirectory(String path);
   Future<String?> extractTextSnippet(String path, {int maxChars = 800});
 }
+
+/// Optional interface allowing adapters (such as Android SAF via Kotlin) to
+/// compute SHA-256 digests natively without streaming large payloads over IPC.
+abstract class NativeHashFileSystemAdapter implements FileSystemAdapter {
+  Future<String?> computeSha256(String path);
+}
+
+/// Convenience base class implementing [NativeHashFileSystemAdapter] with a
+/// default `null` fallback so [DuplicateDetector] streams via [openRead].
+abstract class BaseFileSystemAdapter implements NativeHashFileSystemAdapter {
+  @override
+  Future<String?> computeSha256(String path) async => null;
+}

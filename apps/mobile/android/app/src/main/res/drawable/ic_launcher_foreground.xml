@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal geometric folder silhouette within adaptive 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,38c0,-2.76 2.24,-5 5,-5h12.2c1.6,0 3.1,0.77 4.04,2.07L53.8,38.5H73c2.76,0 5,2.24 5,5v27c0,2.76 -2.24,5 -5,5H35c-2.76,0 -5,-2.24 -5,-5V38z" />
+    <path
+        android:fillColor="#0A84FF"
+        android:fillAlpha="0.22"
+        android:pathData="M36,52h36v3H36zM36,59h24v3H36z" />
+</vector>

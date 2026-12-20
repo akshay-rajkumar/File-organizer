@@ -19,13 +19,17 @@ apps/desktop/linux/flutter/ephemeral/
 # Compiled binaries
 apps/cli/build/
 apps/desktop/build/
+apps/mobile/build/
 
-# Secrets, runtime state & local agent workspace metadata
+# Secrets, keystores, runtime state & local agent workspace metadata
 .env
 .env.*
 *.pem
 *.key
 *.p12
+*.jks
+*.keystore
+**/android/key.properties
 ai_cache.json
 ui_preferences.json
 .agents/

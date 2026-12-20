@@ -1,10 +1,10 @@
-import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../models/execution_plan.dart';
 import '../models/move_operation.dart';
 import '../models/rule_config.dart';
 import '../ports/file_system_adapter.dart';
+import '../utils/virtual_path.dart';
 import 'duplicate_detector.dart';
 import 'rule_engine.dart';
 import 'safety_guard.dart';
@@ -63,7 +63,9 @@ class Planner {
         final modifiedUtc = entry.modifiedAt.toUtc();
         final year = modifiedUtc.year.toString();
         final month = modifiedUtc.month.toString().padLeft(2, '0');
-        final archiveCategory = p.join('Archive', '$year-$month');
+        final archiveCategory = VirtualPath.isVirtual(targetDir)
+            ? 'Archive/$year-$month'
+            : VirtualPath.join('Archive', '$year-$month');
         candidates.add(
           CandidateMove(
             entry: entry,

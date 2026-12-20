@@ -1,0 +1,30 @@
+name: tidyflow_android
+description: Android SAF FileSystemAdapter, app-private paths, and KeyStore secret storage for TidyFlow.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+  flutter_secure_storage: ^11.2.0
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  tidyflow_core:
+    path: ../tidyflow_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.tidyflow.android
+        pluginClass: TidyflowAndroidPlugin
