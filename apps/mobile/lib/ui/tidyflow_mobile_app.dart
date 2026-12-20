@@ -520,13 +520,30 @@ class _TidyFlowMobileShellState extends State<_TidyFlowMobileShell>
         ),
         appBar: showDisclosure
             ? null
-            : GlassAppBar(
-                title: Text(
-                  _currentTitle,
-                  style: _IosTypography.title(isDark),
-                ),
-                largeTitleController: _titleControllers[_selectedTab],
-              ),
+            : (_selectedTab == 0
+                ? ListenableBuilder(
+                    listenable: _titleControllers[0],
+                    builder: (_, _) {
+                      final bar = GlassAppBar(
+                        title: Text(
+                          _currentTitle,
+                          style: _IosTypography.title(isDark),
+                        ),
+                        largeTitleController: _titleControllers[0],
+                      );
+                      if (_titleControllers[0].collapseProgress < 0.05) {
+                        return IgnorePointer(ignoring: true, child: bar);
+                      }
+                      return bar;
+                    },
+                  )
+                : GlassAppBar(
+                    title: Text(
+                      _currentTitle,
+                      style: _IosTypography.title(isDark),
+                    ),
+                    largeTitleController: _titleControllers[_selectedTab],
+                  )),
         bottomBar: showDisclosure
             ? null
             : RepaintBoundary(
@@ -597,6 +614,7 @@ class _TidyFlowMobileShellState extends State<_TidyFlowMobileShell>
                       key: const ValueKey('tab_organize'),
                       controller: ctrl,
                       titleController: _titleControllers[0],
+                      onOpenAiSettings: () => _switchTab(3),
                     ),
                   ),
                   _AnimatedTabSlot(
@@ -1000,9 +1018,10 @@ class _IosCircleIconButton extends StatelessWidget {
 }
 
 class _PullDownOption<T> {
-  const _PullDownOption({required this.value, required this.label});
+  const _PullDownOption({required this.value, required this.label, this.icon});
   final T value;
   final String label;
+  final IconData? icon;
 }
 
 class _IosPullDownButton<T> extends StatelessWidget {
@@ -1036,14 +1055,17 @@ class _IosPullDownButton<T> extends StatelessWidget {
       useRootOverlay: true,
       menuWidth: menuWidth,
       menuBorderRadius: 18,
-      menuPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      menuPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       opaqueColor: c.menuOpaqueColor,
       border: BorderSide(color: c.overlayBorder, width: 1),
       selectionColor: c.accentBlue.withValues(alpha: isDark ? 0.24 : 0.14),
       settings: c.overlaySettings,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       triggerBuilder: (ctx, toggleMenu) => GlassButton.custom(
-        onTap: toggleMenu,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          toggleMenu();
+        },
         useOwnLayer: !useSolid,
         surfaceStyle:
             useSolid ? GlassSurfaceStyle.solid : GlassSurfaceStyle.glass,
@@ -1074,10 +1096,21 @@ class _IosPullDownButton<T> extends StatelessWidget {
         for (final opt in options)
           GlassMenuItem(
             title: opt.label,
+            height: 45,
             isSelected: opt.value == selectedValue,
+            semanticsSelected: opt.value == selectedValue,
+            icon: opt.icon != null
+                ? Icon(
+                    opt.icon,
+                    size: 17,
+                    color: opt.value == selectedValue
+                        ? c.accentBlue
+                        : c.iconMuted,
+                  )
+                : null,
             titleStyle: _IosTypography.button(
               isDark,
-              fontSize: 13.5,
+              fontSize: 14.5,
               color: opt.value == selectedValue
                   ? (isDark ? const Color(0xFFF5F5F7) : const Color(0xFF0055B3))
                   : c.primaryText,
@@ -1085,11 +1118,14 @@ class _IosPullDownButton<T> extends StatelessWidget {
             trailing: opt.value == selectedValue
                 ? Icon(
                     CupertinoIcons.check_mark,
-                    size: 14,
+                    size: 15,
                     color: c.accentBlue,
                   )
                 : null,
-            onTap: () => onSelected(opt.value),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onSelected(opt.value);
+            },
           ),
       ],
     );
@@ -1281,10 +1317,12 @@ class _IosOrganizeTab extends StatefulWidget {
     super.key,
     required this.controller,
     required this.titleController,
+    this.onOpenAiSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final VoidCallback? onOpenAiSettings;
 
   @override
   State<_IosOrganizeTab> createState() => _IosOrganizeTabState();
@@ -1519,151 +1557,6 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
     );
   }
 
-  void _openAiSheet() {
-    final ctrl = widget.controller;
-    final isDark = ctrl.isDarkMode;
-    final c = _IosColors(isDark, reduceTransparency: ctrl.reduceTransparency);
-
-    GlassModalSheet.show<void>(
-      context: context,
-      detents: const {GlassSheetDetent.fitted},
-      surfaceStyle: GlassSurfaceStyle.solid,
-      expandedColor: const Color(0xFFF6F6F9),
-      expandedDarkColor: const Color(0xFF1C1C1E),
-      builder: (sheetCtx) => SafeArea(
-        top: false,
-        child: DefaultTextStyle(
-          style: _IosTypography.base(isDark),
-          child: ListenableBuilder(
-            listenable: ctrl,
-            builder: (_, _) {
-              final curState = ctrl.effectiveConnectionState;
-              final (pillBg, pillFg) = switch (curState) {
-                AiConnectionState.connected => (c.activeBg, c.activeFg),
-                AiConnectionState.missingKey ||
-                AiConnectionState.rateLimited =>
-                  (c.warningBg, c.warningFg),
-                AiConnectionState.invalidKey ||
-                AiConnectionState.offline =>
-                  (c.offlineBg, c.offlineFg),
-              };
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '${ctrl.aiProvider.shortLabel} AI',
-                          style: _IosTypography.title(isDark),
-                        ),
-                        const SizedBox(width: 10),
-                        _MutedPill(
-                          label: ctrl.aiBadgeLabel,
-                          bgColor: pillBg,
-                          fgColor: pillFg,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Cloud AI Smart Sort',
-                            style: _IosTypography.body(isDark),
-                          ),
-                        ),
-                        GlassSwitch(
-                          value: ctrl.useAi,
-                          onChanged: (val) {
-                            HapticFeedback.selectionClick();
-                            ctrl.setAiEnabled(val);
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'AI Auto-Rename',
-                            style: _IosTypography.body(isDark),
-                          ),
-                        ),
-                        GlassSwitch(
-                          value: ctrl.allowAutoRename,
-                          onChanged: ctrl.useAi
-                              ? (val) {
-                                  HapticFeedback.selectionClick();
-                                  ctrl.setAllowAutoRename(val);
-                                }
-                              : null,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: c.inputFill,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: c.cardBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'PRIVACY & DATA DISCLOSURE',
-                            style: _IosTypography.microLabel(isDark),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            kCloudAiDisclosureText,
-                            style: _IosTypography.secondary(isDark),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${ctrl.aiProvider.shortLabel} · ${ctrl.aiModel}',
-                            overflow: TextOverflow.ellipsis,
-                            style: _IosTypography.mono(isDark, fontSize: 12),
-                          ),
-                        ),
-                        GlassButton.custom(
-                          onTap: () => ctrl.testAiConnection(),
-                          enabled: !ctrl.checkingAi,
-                          surfaceStyle: GlassSurfaceStyle.solid,
-                          color: c.inputFill,
-                          size: GlassButtonSize.small,
-                          shape: const LiquidRoundedSuperellipse(
-                            borderRadius: 1000,
-                          ),
-                          child: Text(
-                            ctrl.checkingAi ? 'Testing...' : 'Test Connection',
-                            style: _IosTypography.button(isDark, fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
@@ -1671,7 +1564,8 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
     final isDark = ctrl.isDarkMode;
     final reduceTransparency = ctrl.reduceTransparency;
     final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
-    final bottomReserve = 128 + (ctrl.selectedActionableCount > 0 ? 64 : 0);
+    final bottomReserve = 156 + (ctrl.selectedActionableCount > 0 ? 40 : 0);
+    final hasPreviewRows = plan != null && ctrl.filteredOperations.isNotEmpty;
 
     final coldArchiveLabel = ctrl.coldArchiveDays == null
         ? 'Archive: Off'
@@ -1697,7 +1591,7 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
       slivers: [
         SliverToBoxAdapter(
           child: SizedBox(
-            height: MediaQuery.paddingOf(context).top + 48.0,
+            height: MediaQuery.paddingOf(context).top + 14.0,
           ),
         ),
         GlassLargeTitle(
@@ -1705,7 +1599,168 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
           controller: widget.titleController,
           fontSize: 32,
           letterSpacing: -0.8,
-          padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 18, 10),
+          padding: const EdgeInsetsDirectional.fromSTEB(18, 2, 18, 10),
+          trailing: ctrl.hasAllFilesAccess
+              ? GlassMenu(
+                  useRootOverlay: true,
+                  menuWidth: 244,
+                  menuBorderRadius: 18,
+                  menuPadding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  opaqueColor: c.menuOpaqueColor,
+                  border: BorderSide(color: c.overlayBorder, width: 1),
+                  selectionColor:
+                      c.accentBlue.withValues(alpha: isDark ? 0.24 : 0.14),
+                  settings: c.overlaySettings,
+                  quality: reduceTransparency ? GlassQuality.minimal : null,
+                  triggerBuilder: (ctx, toggleMenu) => _DirectionalSpecularRim(
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    borderRadius: 1000,
+                    child: GlassButton.custom(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        toggleMenu();
+                      },
+                      useOwnLayer: !reduceTransparency,
+                      surfaceStyle: c.floatingSurfaceStyle,
+                      color: reduceTransparency ? c.solidButtonFill : null,
+                      size: GlassButtonSize.small,
+                      shape: const LiquidRoundedSuperellipse(
+                        borderRadius: 1000,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: dotColor,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            ctrl.useAi ? 'AI On' : 'AI',
+                            style: _IosTypography.button(
+                              isDark,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  items: [
+                    GlassMenuItem(
+                      title: ctrl.aiBadgeLabel,
+                      height: 45,
+                      icon: Icon(
+                        CupertinoIcons.circle_fill,
+                        size: 10,
+                        color: dotColor,
+                      ),
+                      titleStyle: _IosTypography.secondary(isDark).copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        ctrl.testAiConnection();
+                      },
+                    ),
+                    GlassMenuItem(
+                      title: 'AI Smart Sort',
+                      height: 45,
+                      isSelected: ctrl.useAi,
+                      semanticsSelected: ctrl.useAi,
+                      icon: Icon(
+                        CupertinoIcons.bolt_fill,
+                        size: 17,
+                        color: ctrl.useAi ? c.accentBlue : c.iconMuted,
+                      ),
+                      titleStyle: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: ctrl.useAi
+                            ? (isDark
+                                ? const Color(0xFFF5F5F7)
+                                : const Color(0xFF0055B3))
+                            : c.primaryText,
+                      ),
+                      trailing: ctrl.useAi
+                          ? Icon(
+                              CupertinoIcons.check_mark,
+                              size: 15,
+                              color: c.accentBlue,
+                            )
+                          : null,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        ctrl.setAiEnabled(!ctrl.useAi);
+                      },
+                    ),
+                    GlassMenuItem(
+                      title: 'AI Auto-Rename',
+                      height: 45,
+                      enabled: ctrl.useAi,
+                      isSelected: ctrl.allowAutoRename,
+                      semanticsSelected: ctrl.allowAutoRename,
+                      icon: Icon(
+                        CupertinoIcons.pencil,
+                        size: 17,
+                        color: ctrl.useAi
+                            ? (ctrl.allowAutoRename
+                                ? c.accentBlue
+                                : c.iconMuted)
+                            : c.tertiaryText,
+                      ),
+                      titleStyle: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: !ctrl.useAi
+                            ? c.tertiaryText
+                            : (ctrl.allowAutoRename
+                                ? (isDark
+                                    ? const Color(0xFFF5F5F7)
+                                    : const Color(0xFF0055B3))
+                                : c.primaryText),
+                      ),
+                      trailing: ctrl.allowAutoRename
+                          ? Icon(
+                              CupertinoIcons.check_mark,
+                              size: 15,
+                              color: ctrl.useAi ? c.accentBlue : c.tertiaryText,
+                            )
+                          : null,
+                      onTap: () {
+                        if (!ctrl.useAi) return;
+                        HapticFeedback.selectionClick();
+                        ctrl.setAllowAutoRename(!ctrl.allowAutoRename);
+                      },
+                    ),
+                    GlassMenuItem(
+                      title: 'Configure AI Settings',
+                      height: 45,
+                      icon: Icon(
+                        CupertinoIcons.slider_horizontal_3,
+                        size: 17,
+                        color: c.iconMuted,
+                      ),
+                      titleStyle: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: c.primaryText,
+                      ),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onOpenAiSettings?.call();
+                      },
+                    ),
+                  ],
+                )
+              : null,
         ),
         if (!ctrl.hasAllFilesAccess)
           SliverPadding(
@@ -1787,7 +1842,12 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
           ),
 
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, bottomReserve.toDouble()),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              hasPreviewRows ? 0 : bottomReserve.toDouble(),
+            ),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 // Active Folder Summary Card
@@ -1840,36 +1900,6 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                 ],
                               ),
                             ),
-                            GlassButton.custom(
-                              onTap: _openAiSheet,
-                              surfaceStyle: GlassSurfaceStyle.solid,
-                              color: c.inputFill,
-                              size: GlassButtonSize.small,
-                              shape: const LiquidRoundedSuperellipse(
-                                borderRadius: 1000,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: dotColor,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    ctrl.useAi ? 'AI On' : 'AI',
-                                    style: _IosTypography.button(
-                                      isDark,
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -1915,10 +1945,26 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                               selectedValue: ctrl.coldArchiveDays,
                               onSelected: ctrl.setColdArchiveDays,
                               options: const [
-                                _PullDownOption(value: null, label: 'Off'),
-                                _PullDownOption(value: 30, label: '30d'),
-                                _PullDownOption(value: 60, label: '60d'),
-                                _PullDownOption(value: 90, label: '90d'),
+                                _PullDownOption(
+                                  value: null,
+                                  label: 'Off',
+                                  icon: CupertinoIcons.xmark_circle,
+                                ),
+                                _PullDownOption(
+                                  value: 30,
+                                  label: '30d',
+                                  icon: CupertinoIcons.clock,
+                                ),
+                                _PullDownOption(
+                                  value: 60,
+                                  label: '60d',
+                                  icon: CupertinoIcons.clock,
+                                ),
+                                _PullDownOption(
+                                  value: 90,
+                                  label: '90d',
+                                  icon: CupertinoIcons.calendar,
+                                ),
                               ],
                             ),
                           ],
@@ -1933,6 +1979,13 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 240),
                   switchInCurve: Curves.easeOutCubic,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
                   child: plan == null
                       ? const SizedBox.shrink()
                       : Column(
@@ -2056,9 +2109,14 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
               ]),
             ),
           ),
-          if (plan != null && ctrl.filteredOperations.isNotEmpty)
+          if (hasPreviewRows)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 128),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                bottomReserve.toDouble(),
+              ),
               sliver: SliverList.builder(
                 itemCount: ctrl.filteredOperations.length,
                 itemBuilder: (context, i) {
@@ -2314,8 +2372,10 @@ class _IosFilePreviewRow extends StatelessWidget {
             if (!isSkip)
               GlassMenu(
                 useRootOverlay: true,
-                menuWidth: 210,
+                menuWidth: 224,
                 menuBorderRadius: 18,
+                menuPadding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 opaqueColor: c.menuOpaqueColor,
                 border: BorderSide(color: c.overlayBorder, width: 1),
                 selectionColor:
@@ -2325,32 +2385,71 @@ class _IosFilePreviewRow extends StatelessWidget {
                 triggerBuilder: (ctx, toggle) => _IosCircleIconButton(
                   icon: CupertinoIcons.ellipsis,
                   isDark: isDark,
-                  onPressed: toggle,
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    toggle();
+                  },
                 ),
                 items: [
                   GlassMenuItem(
                     title: 'Exclude from batch',
-                    titleStyle: _IosTypography.button(isDark, fontSize: 13.5),
-                    onTap: onExclude,
+                    height: 45,
+                    icon: Icon(
+                      CupertinoIcons.eye_slash,
+                      size: 17,
+                      color: c.iconMuted,
+                    ),
+                    titleStyle: _IosTypography.button(isDark, fontSize: 14.5),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onExclude();
+                    },
                   ),
                   GlassMenuItem(
                     title: 'Move to Finance',
-                    titleStyle: _IosTypography.button(isDark, fontSize: 13.5),
-                    onTap: () => onOverrideCategory('Finance'),
+                    height: 45,
+                    icon: Icon(
+                      CupertinoIcons.folder,
+                      size: 17,
+                      color: c.iconMuted,
+                    ),
+                    titleStyle: _IosTypography.button(isDark, fontSize: 14.5),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onOverrideCategory('Finance');
+                    },
                   ),
                   GlassMenuItem(
                     title: 'Move to Documents',
-                    titleStyle: _IosTypography.button(isDark, fontSize: 13.5),
-                    onTap: () => onOverrideCategory('Documents'),
+                    height: 45,
+                    icon: Icon(
+                      CupertinoIcons.doc_text,
+                      size: 17,
+                      color: c.iconMuted,
+                    ),
+                    titleStyle: _IosTypography.button(isDark, fontSize: 14.5),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onOverrideCategory('Documents');
+                    },
                   ),
                   GlassMenuItem(
                     title: 'Details',
-                    titleStyle: _IosTypography.button(isDark, fontSize: 13.5),
-                    onTap: () => GlassToast.show(
-                      context,
-                      message: operation.reason,
-                      type: GlassToastType.info,
+                    height: 45,
+                    icon: Icon(
+                      CupertinoIcons.info_circle,
+                      size: 17,
+                      color: c.iconMuted,
                     ),
+                    titleStyle: _IosTypography.button(isDark, fontSize: 14.5),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      GlassToast.show(
+                        context,
+                        message: operation.reason,
+                        type: GlassToastType.info,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -3226,7 +3325,11 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                       options: [
                         for (final pr
                             in MobileController.supportedMobileProviders)
-                          _PullDownOption(value: pr, label: pr.displayName),
+                          _PullDownOption(
+                            value: pr,
+                            label: pr.displayName,
+                            icon: CupertinoIcons.cloud,
+                          ),
                       ],
                     ),
                   ),
@@ -3287,7 +3390,11 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                       },
                       options: [
                         for (final m in ctrl.aiProvider.presetModels)
-                          _PullDownOption(value: m, label: m),
+                          _PullDownOption(
+                            value: m,
+                            label: m,
+                            icon: CupertinoIcons.cube,
+                          ),
                       ],
                     ),
                   ),

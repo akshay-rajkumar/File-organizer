@@ -142,6 +142,35 @@ void main() {
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('Scan & Preview'), findsOneWidget);
 
+    // Verify compact Organize header alignment & top-right AI glass pill + popover
+    final organizeTitleBox = tester.getTopLeft(find.text('Organize').first);
+    final aiPillBox = tester.getTopLeft(find.text('AI'));
+    expect(organizeTitleBox.dy, lessThan(40));
+    expect((aiPillBox.dy - organizeTitleBox.dy).abs(), lessThan(24));
+
+    await tester.tap(find.text('AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI Smart Sort'), findsOneWidget);
+    expect(find.text('AI Auto-Rename'), findsOneWidget);
+    expect(find.text('Configure AI Settings'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('AI Smart Sort'), findsNothing);
+
+    // Verify Liquid Glass Archive pull-down menu
+    await tester.tap(find.text('Archive: Off'));
+    await tester.pumpAndSettle();
+    expect(find.text('30d'), findsOneWidget);
+    await tester.tap(find.text('30d'));
+    await tester.pumpAndSettle();
+    expect(find.text('Archive: 30d'), findsOneWidget);
+
+    // Reset Archive back to Off for remaining flow
+    await tester.tap(find.text('Archive: 30d'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+
     // 3. Open Built-in Folder Browser sheet cleanly
     final horizontalStrip = find.byWidgetPredicate(
       (w) => w is ListView && w.scrollDirection == Axis.horizontal,
@@ -162,6 +191,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('PROPOSED (2)'), findsOneWidget);
+    final proposedBottom = tester.getBottomLeft(find.text('PROPOSED (2)')).dy;
+    final firstRowTop = tester.getTopLeft(find.text('march_invoice.pdf')).dy;
+    expect(firstRowTop - proposedBottom, lessThan(28));
     expect(find.text('Duplicate'), findsOneWidget);
     expect(find.text('Apply Selected (2)'), findsOneWidget);
 
