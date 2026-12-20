@@ -393,7 +393,7 @@ void main() {
     expect(controller.cleaner.scanResult!.duplicateGroups, hasLength(1));
     expect(controller.cleaner.scanResult!.whatsappItemCount, 1);
 
-    // Open Junk review sheet -> confirm dialog -> permanently delete
+    // Open Junk review sheet -> confirm dialog -> Delete via iOS Progress HUD
     await tester.tap(find.text('Junk, Temp & Empty Folders'));
     await tester.pumpAndSettle();
     expect(find.text('old_temp.tmp'), findsOneWidget);
@@ -401,15 +401,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('cannot be undone'), findsOneWidget);
 
-    await tester.runAsync(
-      () => controller.cleaner.deleteSelected(
-        controller.cleaner.selectedItemsFrom(controller.cleaner.junkAndEmptyItems),
-      ),
-    );
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('Deleting...'), findsOneWidget);
+    expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    expect(controller.cleaner.isDeleting, isFalse);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Cleaned'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(CupertinoIcons.xmark));
-    await tester.pumpAndSettle();
+    expect(find.text('Cleaned'), findsNothing);
+    expect(find.text('old_temp.tmp'), findsNothing);
 
     expect(junkFile.existsSync(), isFalse);
     expect(deletedNotified, contains(junkFile.path));

@@ -304,12 +304,24 @@ void main() {
         ),
       ];
 
+      final progressEvents = <(int, int, String, int)>[];
       final executor = SafeCleanerExecutor();
-      final report = executor.executeSync(items);
+      final report = executor.executeSync(
+        items,
+        onProgress: (deletedSoFar, totalCount, fileName, bytesSoFar) {
+          progressEvents.add((deletedSoFar, totalCount, fileName, bytesSoFar));
+        },
+      );
 
       expect(report.deletedCount, 4);
       expect(report.failedCount, 1);
       expect(report.reclaimedBytes, 256);
+      expect(progressEvents, hasLength(5));
+      expect(progressEvents.first.$1, 1);
+      expect(progressEvents.first.$2, 5);
+      expect(progressEvents.first.$3, 'temp.tmp');
+      expect(progressEvents.first.$4, 256);
+      expect(progressEvents.last.$1, 4);
       expect(junkFile.existsSync(), isFalse);
       expect(dirB.existsSync(), isFalse);
       expect(dirA.existsSync(), isFalse);

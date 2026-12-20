@@ -52,6 +52,10 @@ class CleanerController extends ChangeNotifier {
   bool _cancelRequested = false;
   String _scanPhase = '';
   int _filesScanned = 0;
+  int _deleteProcessedCount = 0;
+  int _deleteTotalCount = 0;
+  int _deleteReclaimedBytesSoFar = 0;
+  String _deleteCurrentFile = '';
   String? _errorMessage;
   String? _lastNotice;
   SendPort? _activeCancelPort;
@@ -62,6 +66,10 @@ class CleanerController extends ChangeNotifier {
   bool get isDeleting => _isDeleting;
   String get scanPhase => _scanPhase;
   int get filesScanned => _filesScanned;
+  int get deleteProcessedCount => _deleteProcessedCount;
+  int get deleteTotalCount => _deleteTotalCount;
+  int get deleteReclaimedBytesSoFar => _deleteReclaimedBytesSoFar;
+  String get deleteCurrentFile => _deleteCurrentFile;
   String? get errorMessage => _errorMessage;
   String? get lastNotice => _lastNotice;
   bool get protectOldestDuplicate => _protectOldestDuplicate;
@@ -422,18 +430,24 @@ class CleanerController extends ChangeNotifier {
   // ---- Safe Deletion Execution ----
 
   Future<CleanExecutionReport?> deleteSelected(
-    List<CleanableItem> itemsToDelete,
-  ) async {
+    List<CleanableItem> itemsToDelete, {
+    CleanDeleteProgress? onProgress,
+  }) async {
     if (_isDeleting || itemsToDelete.isEmpty) return null;
     _isDeleting = true;
+    _deleteProcessedCount = 0;
+    _deleteTotalCount = itemsToDelete.length;
+    _deleteReclaimedBytesSoFar = 0;
+    _deleteCurrentFile = itemsToDelete.first.name;
     _errorMessage = null;
     notifyListeners();
 
     try {
       final report = _deleteRunner != null
           ? await _deleteRunner(itemsToDelete)
-          : await Isolate.run(
-              () => SafeCleanerExecutor().executeSync(itemsToDelete),
+          : await _runDeleteInBackgroundIsolate(
+              itemsToDelete,
+              onProgress: onProgress,
             );
 
       final deletedSet = report.deletedPaths.toSet();
@@ -459,6 +473,61 @@ class CleanerController extends ChangeNotifier {
     } finally {
       _isDeleting = false;
       notifyListeners();
+    }
+  }
+
+  Future<CleanExecutionReport> _runDeleteInBackgroundIsolate(
+    List<CleanableItem> itemsToDelete, {
+    CleanDeleteProgress? onProgress,
+  }) async {
+    final receivePort = ReceivePort();
+    final completer = Completer<CleanExecutionReport>();
+    Isolate? isolate;
+
+    late final StreamSubscription<dynamic> sub;
+    sub = receivePort.listen((message) {
+      if (message is Map<dynamic, dynamic>) {
+        final type = message['type'];
+        if (type == 'progress') {
+          _deleteProcessedCount = (message['deleted'] as int?) ?? 0;
+          _deleteTotalCount = (message['total'] as int?) ?? itemsToDelete.length;
+          _deleteCurrentFile = (message['file'] as String?) ?? '';
+          _deleteReclaimedBytesSoFar = (message['bytes'] as int?) ?? 0;
+          onProgress?.call(
+            _deleteProcessedCount,
+            _deleteTotalCount,
+            _deleteCurrentFile,
+            _deleteReclaimedBytesSoFar,
+          );
+          notifyListeners();
+        } else if (type == 'done') {
+          if (!completer.isCompleted) {
+            completer.complete(message['report'] as CleanExecutionReport);
+          }
+        } else if (type == 'error') {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              StateError((message['error'] as String?) ?? 'Delete failed'),
+            );
+          }
+        }
+      }
+    });
+
+    try {
+      isolate = await Isolate.spawn<_DeleteIsolateRequest>(
+        _cleanerDeleteIsolateMain,
+        _DeleteIsolateRequest(
+          replyPort: receivePort.sendPort,
+          items: List<CleanableItem>.unmodifiable(itemsToDelete),
+        ),
+        errorsAreFatal: true,
+      );
+      return await completer.future;
+    } finally {
+      await sub.cancel();
+      receivePort.close();
+      isolate?.kill(priority: Isolate.immediate);
     }
   }
 
@@ -637,5 +706,35 @@ Future<void> _cleanerScanIsolateMain(_ScanIsolateRequest request) async {
     request.replyPort.send({'type': 'error', 'error': e.toString()});
   } finally {
     cancelPort.close();
+  }
+}
+
+class _DeleteIsolateRequest {
+  const _DeleteIsolateRequest({
+    required this.replyPort,
+    required this.items,
+  });
+
+  final SendPort replyPort;
+  final List<CleanableItem> items;
+}
+
+Future<void> _cleanerDeleteIsolateMain(_DeleteIsolateRequest request) async {
+  try {
+    final report = SafeCleanerExecutor().executeSync(
+      request.items,
+      onProgress: (deletedSoFar, totalCount, fileName, reclaimedBytes) {
+        request.replyPort.send({
+          'type': 'progress',
+          'deleted': deletedSoFar,
+          'total': totalCount,
+          'file': fileName,
+          'bytes': reclaimedBytes,
+        });
+      },
+    );
+    request.replyPort.send({'type': 'done', 'report': report});
+  } catch (e) {
+    request.replyPort.send({'type': 'error', 'error': e.toString()});
   }
 }

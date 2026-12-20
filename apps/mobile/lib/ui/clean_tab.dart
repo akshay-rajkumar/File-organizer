@@ -35,6 +35,7 @@ class _IosCleanTab extends StatelessWidget {
         final breakdown = cleaner.overviewBreakdown;
 
         return CustomScrollView(
+          controller: titleController.scrollController,
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
@@ -620,6 +621,7 @@ class _StorageOverviewCard extends StatelessWidget {
               height: 50,
               isDark: isDark,
               reduceTransparency: reduceTransparency,
+              insideSolidCard: true,
               onTap: onScanTap,
             ),
         ],
@@ -736,20 +738,49 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
           isPrimary: true,
           onPressed: () async {
             Navigator.of(context).pop();
-            final report = await widget.cleaner.deleteSelected(selectedItems);
-            HapticFeedback.mediumImpact();
-            if (!mounted || report == null) return;
-            final freedLabel =
-                CleanerController.formatBytes(report.reclaimedBytes);
-            GlassToast.show(
-              context,
-              message: report.failedCount == 0
-                  ? 'Freed $freedLabel'
-                  : 'Freed $freedLabel (${report.failedCount} skipped)',
-              type: report.failedCount == 0
-                  ? GlassToastType.success
-                  : GlassToastType.warning,
+            final report =
+                await showIosOperationHud<CleanExecutionReport?>(
+              context: context,
+              appController: widget.controller,
+              activeTitle: 'Deleting...',
+              initialTotal: selectedItems.length,
+              accentColor: c.destructiveRed,
+              task: (hud) => widget.cleaner.deleteSelected(
+                selectedItems,
+                onProgress: (deletedSoFar, totalCount, _, _) {
+                  hud.updateProgress(deletedSoFar, totalCount);
+                },
+              ),
+              onResult: (report, hud) {
+                if (report == null) {
+                  hud.markPartialError(
+                    title: 'Cleanup Failed',
+                    subtitle: 'Could not delete selected items',
+                  );
+                  return;
+                }
+                final freedLabel =
+                    CleanerController.formatBytes(report.reclaimedBytes);
+                if (report.failedCount == 0) {
+                  hud.markCompleted(
+                    title: 'Cleaned',
+                    subtitle: report.reclaimedBytes > 0
+                        ? 'Freed $freedLabel'
+                        : 'Deleted ${report.deletedCount} item(s)',
+                  );
+                } else {
+                  hud.markPartialError(
+                    title: 'Partially Cleaned',
+                    subtitle:
+                        'Freed $freedLabel · ${report.failedCount} skipped',
+                  );
+                }
+              },
             );
+            if (!mounted || report == null) return;
+            if (report.failedCount == 0) {
+              Navigator.of(context).pop();
+            }
           },
         ),
       ],
@@ -822,6 +853,7 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                           height: 48,
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
+                          insideSolidCard: true,
                           onTap: () {
                             Navigator.of(context).pop();
                             widget.cleaner.startScan();
@@ -1067,6 +1099,7 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                     height: 50,
                     isDark: isDark,
                     reduceTransparency: reduceTransparency,
+                    insideSolidCard: true,
                     enabled:
                         selectedItems.isNotEmpty && !widget.cleaner.isDeleting,
                     backgroundColor: c.destructiveRed,
@@ -1288,21 +1321,30 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
     }
 
     final filtered = _applySearchAndSort(allKindItems);
-    return ListView.separated(
+    return ListView.builder(
       physics: const BouncingScrollPhysics(),
       shrinkWrap: true,
+      itemExtent: 64,
       itemCount: filtered.length,
-      separatorBuilder: (_, _) => Divider(height: 1, color: c.hairlineDivider),
       itemBuilder: (_, idx) {
         final item = filtered[idx];
-        return _CleanSelectableFileRow(
-          item: item,
-          selected: widget.cleaner.isSelected(item.path),
-          isDark: isDark,
-          onTap: () {
-            HapticFeedback.selectionClick();
-            widget.cleaner.toggleItemSelection(item.path);
-          },
+        return RepaintBoundary(
+          child: Column(
+            children: [
+              if (idx > 0) Divider(height: 1, color: c.hairlineDivider),
+              Expanded(
+                child: _CleanSelectableFileRow(
+                  item: item,
+                  selected: widget.cleaner.isSelected(item.path),
+                  isDark: isDark,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    widget.cleaner.toggleItemSelection(item.path);
+                  },
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
