@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ordo — Smart File &amp; Storage Cleaner</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0b0e14;
+      --card: #151922;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --border: #262c3a;
+      --accent: #0a84ff;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f5f7fb;
+        --card: #ffffff;
+        --text: #111827;
+        --muted: #4b5563;
+        --border: #e5e7eb;
+        --accent: #007aff;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    main {
+      max-width: 640px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px;
+      line-height: 1.6;
+    }
+    h1 { margin-top: 0; font-size: 1.85rem; }
+    p { color: var(--muted); }
+    .links {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 24px;
+    }
+    a.btn {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-weight: 600;
+      text-decoration: none;
+      background: var(--accent);
+      color: #fff;
+    }
+    a.btn.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Ordo: Smart File &amp; Storage Cleaner</h1>
+    <p>
+      Local-first file organizer and storage cleaner for Android. Organize Downloads and shared folders with rule-based sorting,
+      exact SHA-256 duplicate detection, reversible batch history, and explicit-confirmation clutter cleaning.
+    </p>
+    <div class="links">
+      <a class="btn" href="https://github.com/akshay-rajkumar/File-organizer/releases">Download on GitHub Releases</a>
+      <a class="btn secondary" href="./privacy-policy.html">Privacy Policy</a>
+      <a class="btn secondary" href="https://github.com/akshay-rajkumar/File-organizer">Source Code</a>
+    </div>
+  </main>
+</body>
+</html>

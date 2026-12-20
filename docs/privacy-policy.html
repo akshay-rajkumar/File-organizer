@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ordo — Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f7fb;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #4b5563;
+      --border: #e5e7eb;
+      --accent: #007aff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0e14;
+        --card: #151922;
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --border: #262c3a;
+        --accent: #0a84ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 28px;
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.85rem;
+      letter-spacing: -0.02em;
+    }
+    h2 {
+      margin-top: 1.75rem;
+      font-size: 1.15rem;
+    }
+    p, li {
+      color: var(--muted);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(127, 127, 127, 0.14);
+      color: var(--text);
+    }
+    .meta {
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Privacy Policy — Ordo: Smart File &amp; Storage Cleaner</h1>
+    <div class="meta">
+      <strong>Package ID:</strong> <code>io.github.akshayrajkumar.ordo</code><br />
+      <strong>Effective Date:</strong> December 20, 2026<br />
+      <strong>Developer:</strong> akshayrajkumar
+    </div>
+
+    <p>
+      Ordo is a local-first file organizer and storage cleaner built with privacy as a core architectural guarantee.
+      We operate no backend servers, run no advertising SDKs, and collect zero telemetry or personal analytics.
+    </p>
+
+    <h2>1. Local-First All Files Access (<code>MANAGE_EXTERNAL_STORAGE</code>)</h2>
+    <p>
+      Ordo requests All Files Access strictly to perform core user-initiated file management features directly on your device:
+    </p>
+    <ul>
+      <li>Scanning and organizing user-selected shared storage folders (such as <code>Download</code>, <code>Documents</code>, and <code>Pictures</code>) by rules you configure.</li>
+      <li>Detecting exact byte-for-byte duplicate files using local SHA-256 hashing, large files, empty folders, obsolete APKs, and temporary clutter.</li>
+      <li>Moving files cleanly into organized subfolders with full local Undo History, or permanently deleting items that you explicitly select and confirm.</li>
+    </ul>
+    <p>
+      Protected system directories (<code>/Android/data</code>, <code>/Android/obb</code>, <code>/Android/sandbox</code>),
+      <code>.nomedia</code> sentinels, and files modified within the last 60 seconds are strictly excluded from scanning and cleaning.
+    </p>
+
+    <h2>2. Zero Telemetry &amp; Zero Cloud Backups</h2>
+    <ul>
+      <li>Ordo contains no ads, analytics libraries, crash trackers, or third-party data brokers.</li>
+      <li>Android cloud auto-backup and device-to-device data transfer are explicitly disabled (<code>android:allowBackup="false"</code>) so rules, batch undo logs, and credentials stay strictly on your device.</li>
+    </ul>
+
+    <h2>3. Optional Cloud AI Classification (Bring Your Own Key)</h2>
+    <p>Cloud AI smart sorting is disabled by default. When you voluntarily choose to enable a Cloud AI provider (such as Gemini, OpenAI, Groq, OpenRouter, or a custom HTTPS endpoint):</p>
+    <ul>
+      <li>Your API key is stored encrypted inside the Android KeyStore via <code>flutter_secure_storage</code> and is never written to <code>rules.yaml</code> or logs.</li>
+      <li>All AI API requests enforce strict HTTPS/TLS (<code>cleartextTrafficPermitted="false"</code>).</li>
+      <li>By default, only filenames, file extensions, and file sizes are sent directly to your chosen provider. Plain-text snippets are sent only if you explicitly enable <em>"Send text snippets to cloud AI"</em>.</li>
+      <li>Any third-party AI provider you configure handles requests under that provider's own privacy policy.</li>
+    </ul>
+
+    <h2>4. Data Retention &amp; Deletion</h2>
+    <p>
+      All configuration rules, AI classification caches, and organization batch logs reside locally in Ordo's app-private directory.
+      You can clear your API keys inside <strong>Rules &amp; AI</strong> or delete all local app data at any time by clearing storage or uninstalling Ordo.
+    </p>
+
+    <h2>5. Contact</h2>
+    <p>
+      For privacy questions or security reports, contact <a href="mailto:akshay24127@gmail.com">akshay24127@gmail.com</a>
+      or open an issue at <a href="https://github.com/akshay-rajkumar/File-organizer/issues">github.com/akshay-rajkumar/File-organizer</a>.
+    </p>
+  </main>
+</body>
+</html>

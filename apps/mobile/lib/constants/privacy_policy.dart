@@ -1,5 +1,6 @@
-/// Set your hosted HTTPS privacy policy URL before publishing on Google Play.
-const String kPrivacyPolicyUrl = 'TODO_SET_PRIVACY_POLICY_URL';
+/// Hosted HTTPS privacy policy URL published via GitHub Pages.
+const String kPrivacyPolicyUrl =
+    'https://akshay-rajkumar.github.io/File-organizer/privacy-policy.html';
 
 const String kAllFilesDisclosureText =
     'Ordo needs All Files Access to organize folders, detect duplicate, '

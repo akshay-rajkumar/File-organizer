@@ -15,7 +15,6 @@ if (hasKeystoreProperties) {
 }
 
 android {
-    // TODO_SET_UNIQUE_APPLICATION_ID: confirm package ID uniqueness before first Google Play upload.
     namespace = "com.ordo.filecleaner"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
@@ -26,8 +25,7 @@ android {
     }
 
     defaultConfig {
-        // TODO_SET_UNIQUE_APPLICATION_ID: confirm applicationId uniqueness before first Google Play upload.
-        applicationId = "com.ordo.filecleaner"
+        applicationId = "io.github.akshayrajkumar.ordo"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
