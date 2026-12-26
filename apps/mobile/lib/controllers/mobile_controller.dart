@@ -905,6 +905,7 @@ class MobileController extends ChangeNotifier {
         fs: _fs,
         config: _config,
         ruleEngine: RuleEngine(aiClassifier: _aiClassifier),
+        caseInsensitivePaths: true,
       );
 
   Future<void> scan() async {
@@ -937,23 +938,32 @@ class MobileController extends ChangeNotifier {
   }
 
   Future<void> _notifyMediaScannerForBatch(BatchLog batch) async {
-    final paths = <String>[
-      for (final m in batch.moves.where((m) => m.succeeded)) ...[
-        m.sourcePath,
-        m.destinationPath,
-      ],
+    final movedPairs = <({String oldPath, String newPath})>[
+      for (final m in batch.moves.where((m) => m.succeeded))
+        (oldPath: m.sourcePath, newPath: m.destinationPath),
     ];
-    if (paths.isEmpty) return;
+    if (movedPairs.isEmpty) return;
     try {
-      await _bridge.scanMediaFiles(paths);
+      await _bridge.notifyFilesMoved(movedPairs);
     } catch (_) {
-      // Media scanner refresh is best-effort.
+      // MediaStore + MediaScanner sync is best-effort.
     }
   }
 
   Future<BatchLog?> executeSelected() async {
     final plan = _currentPlan;
     if (plan == null || _isExecuting || selectedActionableCount == 0) {
+      return null;
+    }
+
+    // Verify MANAGE_EXTERNAL_STORAGE / legacy permission wasn't revoked while backgrounded.
+    final stillGranted = await _bridge.hasAllFilesAccess();
+    if (!stillGranted) {
+      _hasAllFilesAccess = false;
+      _disclosureDeferred = false;
+      _errorMessage =
+          'Storage permission was revoked. Grant access again to organize files.';
+      notifyListeners();
       return null;
     }
 

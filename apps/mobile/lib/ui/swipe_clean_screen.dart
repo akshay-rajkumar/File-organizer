@@ -19,17 +19,56 @@ Future<void> launchSwipeCleanSession({
   required List<SwipePhotoItem> items,
   bool persistCheckpoints = true,
 }) {
+  // Custom non-swipe-back route so horizontal drags never compete with Cupertino edge-back.
   return Navigator.of(context).push<void>(
-    CupertinoPageRoute<void>(
-      builder: (_) => _SwipeCleanScreen(
+    PageRouteBuilder<void>(
+      fullscreenDialog: true,
+      transitionDuration: const Duration(milliseconds: 240),
+      reverseTransitionDuration: const Duration(milliseconds: 210),
+      pageBuilder: (_, _, _) => _SwipeCleanScreen(
         controller: controller,
         cleaner: cleaner,
         title: title,
         items: items,
         persistCheckpoints: persistCheckpoints,
       ),
+      transitionsBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
     ),
   );
+}
+
+class _ExitingCardEntry {
+  const _ExitingCardEntry({
+    required this.id,
+    required this.item,
+    required this.startOffset,
+    required this.endOffset,
+    required this.startAngle,
+    required this.decision,
+  });
+
+  final int id;
+  final SwipePhotoItem item;
+  final Offset startOffset;
+  final Offset endOffset;
+  final double startAngle;
+  final SwipeDecision decision;
 }
 
 class _SwipeCleanScreen extends StatefulWidget {
@@ -65,31 +104,37 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
 
   late final AnimationController _snapCtrl =
       AnimationController.unbounded(vsync: this);
-  late final AnimationController _flyOutCtrl = AnimationController(
+  late final AnimationController _rewindCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
   );
-  late final AnimationController _rewindCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 240),
-  );
+
+  final GlobalKey _cardStackKey = GlobalKey();
+  final List<_ExitingCardEntry> _exitingCards = <_ExitingCardEntry>[];
+  int _nextExitingId = 0;
 
   Offset _dragOffset = Offset.zero;
   Offset _snapStartOffset = Offset.zero;
-  Offset _flyStartOffset = Offset.zero;
-  Offset _flyEndOffset = Offset.zero;
   Offset _rewindStartOffset = Offset.zero;
-  SwipeDecision? _pendingDecision;
   bool _crossedThreshold = false;
-  bool _isAnimating = false;
   bool _didPrecacheInitial = false;
+
+  int? _activePointerId;
+  Offset _pointerDownPos = Offset.zero;
+  DateTime _pointerDownAt = DateTime.fromMillisecondsSinceEpoch(0);
+  double _totalPointerTravel = 0.0;
+  bool _trackingDrag = false;
+  VelocityTracker? _velocityTracker;
+  double _lastExclusionScreenW = -1;
 
   @override
   void initState() {
     super.initState();
     _snapCtrl.addListener(_onSnapTick);
-    _flyOutCtrl.addListener(_onFlyOutTick);
     _rewindCtrl.addListener(_onRewindTick);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncGestureExclusionRects();
+    });
   }
 
   @override
@@ -99,14 +144,45 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
       _didPrecacheInitial = true;
       _precacheUpcomingCards();
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncGestureExclusionRects();
+    });
   }
 
   @override
   void dispose() {
     _snapCtrl.dispose();
-    _flyOutCtrl.dispose();
     _rewindCtrl.dispose();
+    unawaited(widget.cleaner.updateSwipeGestureExclusionRects(const []));
     super.dispose();
+  }
+
+  void _syncGestureExclusionRects() {
+    if (!mounted) return;
+    final screenW = MediaQuery.sizeOf(context).width;
+    if ((screenW - _lastExclusionScreenW).abs() < 1.0) return;
+    final renderBox =
+        _cardStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null || !renderBox.hasSize) return;
+    _lastExclusionScreenW = screenW;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final topLeft = renderBox.localToGlobal(Offset.zero);
+    final size = renderBox.size;
+    final leftBandW = (48.0 * dpr).round();
+    final fullW = (screenW * dpr).round();
+    final topPx = (topLeft.dy * dpr).round();
+    final bottomPx = ((topLeft.dy + size.height) * dpr).round();
+    unawaited(
+      widget.cleaner.updateSwipeGestureExclusionRects([
+        (left: 0, top: topPx, right: leftBandW, bottom: bottomPx),
+        (
+          left: (fullW - leftBandW).clamp(0, fullW),
+          top: topPx,
+          right: fullW,
+          bottom: bottomPx,
+        ),
+      ]),
+    );
   }
 
   void _precacheUpcomingCards() {
@@ -142,14 +218,6 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
     });
   }
 
-  void _onFlyOutTick() {
-    if (!mounted) return;
-    final t = Curves.easeOutCubic.transform(_flyOutCtrl.value);
-    setState(() {
-      _dragOffset = Offset.lerp(_flyStartOffset, _flyEndOffset, t)!;
-    });
-  }
-
   void _onRewindTick() {
     if (!mounted) return;
     final t = Curves.easeOutCubic.transform(_rewindCtrl.value);
@@ -160,20 +228,41 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
 
   double get _commitThresholdPx {
     final w = MediaQuery.sizeOf(context).width;
-    return w * 0.28;
+    return w * 0.20;
   }
 
-  void _onPanStart(DragStartDetails details) {
-    if (_isAnimating || _session.isFinished) return;
+  void _onCardPointerDown(PointerDownEvent event) {
+    if (_session.isFinished) return;
     _snapCtrl.stop();
+    _rewindCtrl.stop();
+    _activePointerId = event.pointer;
+    _pointerDownPos = event.position;
+    _pointerDownAt = DateTime.now();
+    _totalPointerTravel = 0.0;
+    _trackingDrag = false;
     _crossedThreshold = false;
+    _velocityTracker = VelocityTracker.withKind(event.kind)
+      ..addPosition(event.timeStamp, event.position);
   }
 
-  void _onPanUpdate(DragUpdateDetails details) {
-    if (_isAnimating || _session.isFinished) return;
-    final next = _dragOffset + details.delta;
-    final threshold = _commitThresholdPx;
-    final nowCrossed = next.dx.abs() >= threshold;
+  void _onCardPointerMove(PointerMoveEvent event) {
+    if (_activePointerId != event.pointer || _session.isFinished) return;
+    _totalPointerTravel += event.delta.distance;
+    _velocityTracker?.addPosition(event.timeStamp, event.position);
+
+    final dxFromDown = event.position.dx - _pointerDownPos.dx;
+    final dyFromDown = event.position.dy - _pointerDownPos.dy;
+    if (!_trackingDrag) {
+      if (dxFromDown.abs() >= 4.0 ||
+          (dxFromDown.abs() + dyFromDown.abs()) >= 6.0) {
+        _trackingDrag = true;
+      } else {
+        return;
+      }
+    }
+
+    final next = _dragOffset + event.delta;
+    final nowCrossed = next.dx.abs() >= _commitThresholdPx;
     if (nowCrossed && !_crossedThreshold) {
       HapticFeedback.lightImpact();
     }
@@ -183,82 +272,108 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
     });
   }
 
-  void _onPanEnd(DragEndDetails details) {
-    if (_isAnimating || _session.isFinished) return;
+  void _onCardPointerUp(PointerUpEvent event, SwipePhotoItem currentItem) {
+    if (_activePointerId != event.pointer) return;
+    _activePointerId = null;
+    _velocityTracker?.addPosition(event.timeStamp, event.position);
+    final vx = _velocityTracker?.getVelocity().pixelsPerSecond.dx ?? 0.0;
+    _velocityTracker = null;
+
+    if (!_trackingDrag) {
+      final elapsedMs = DateTime.now().difference(_pointerDownAt).inMilliseconds;
+      if (_totalPointerTravel < 10.0 && elapsedMs < 280) {
+        _dragOffset = Offset.zero;
+        _openLightbox(currentItem);
+      } else if (_dragOffset != Offset.zero) {
+        _animateSnapBack(0);
+      }
+      return;
+    }
+
+    _trackingDrag = false;
     final threshold = _commitThresholdPx;
-    final vx = details.velocity.pixelsPerSecond.dx;
-    if (_dragOffset.dx >= threshold || vx > 750) {
-      _triggerDecisionAnimation(SwipeDecision.keep);
-    } else if (_dragOffset.dx <= -threshold || vx < -750) {
-      _triggerDecisionAnimation(SwipeDecision.trash);
+    if (_dragOffset.dx >= threshold || (vx >= 380 && _dragOffset.dx >= 18.0)) {
+      _commitSwipeDecision(SwipeDecision.keep, velocityX: vx);
+    } else if (_dragOffset.dx <= -threshold ||
+        (vx <= -380 && _dragOffset.dx <= -18.0)) {
+      _commitSwipeDecision(SwipeDecision.trash, velocityX: vx);
     } else {
       _animateSnapBack(vx);
     }
   }
 
+  void _onCardPointerCancel(PointerCancelEvent event) {
+    if (_activePointerId != event.pointer) return;
+    _activePointerId = null;
+    _trackingDrag = false;
+    _crossedThreshold = false;
+    _velocityTracker = null;
+    _animateSnapBack(0);
+  }
+
   void _animateSnapBack(double velocityX) {
+    if (_dragOffset == Offset.zero) return;
     _snapStartOffset = _dragOffset;
     _crossedThreshold = false;
     final normVel = (velocityX / 1000.0).clamp(-4.0, 4.0);
-    const spring = SpringDescription(mass: 1.0, stiffness: 420.0, damping: 28.0);
+    const spring = SpringDescription(mass: 1.0, stiffness: 460.0, damping: 30.0);
     final sim = SpringSimulation(spring, 0.0, 1.0, normVel);
     _snapCtrl.animateWith(sim);
   }
 
-  Future<void> _triggerDecisionAnimation(SwipeDecision decision) async {
-    if (_isAnimating || _session.isFinished) return;
-    _isAnimating = true;
-    _pendingDecision = decision;
-    final w = MediaQuery.sizeOf(context).width;
-    _flyStartOffset = _dragOffset;
-    _flyEndOffset = Offset(
-      decision == SwipeDecision.keep ? w * 1.35 : -w * 1.35,
-      _dragOffset.dy + 24,
+  void _commitSwipeDecision(SwipeDecision decision, {double velocityX = 0}) {
+    if (_session.isFinished) return;
+    final item = decision == SwipeDecision.keep
+        ? _session.swipeRight()
+        : _session.swipeLeft();
+    if (item == null) return;
+
+    final screenW = MediaQuery.sizeOf(context).width;
+    final startOffset = _dragOffset;
+    final startAngle = (startOffset.dx / screenW) * (12 * math.pi / 180);
+    final extraDriftY = (velocityX.abs() / 30).clamp(16.0, 48.0);
+    final endOffset = Offset(
+      decision == SwipeDecision.keep ? screenW * 1.35 : -screenW * 1.35,
+      startOffset.dy + extraDriftY,
     );
 
     unawaited(HapticFeedback.selectionClick());
-    await _flyOutCtrl.forward(from: 0.0);
-    if (!mounted) return;
-
     setState(() {
-      if (_pendingDecision == SwipeDecision.keep) {
-        _session.swipeRight();
-      } else {
-        _session.swipeLeft();
-      }
+      _exitingCards.add(
+        _ExitingCardEntry(
+          id: _nextExitingId++,
+          item: item,
+          startOffset: startOffset,
+          endOffset: endOffset,
+          startAngle: startAngle,
+          decision: decision,
+        ),
+      );
       _dragOffset = Offset.zero;
-      _pendingDecision = null;
       _crossedThreshold = false;
-      _isAnimating = false;
     });
     _precacheUpcomingCards();
   }
 
-  Future<void> _handleRewind() async {
-    if (_isAnimating || _session.undoStack.isEmpty) return;
-    _isAnimating = true;
+  void _handleRewind() {
+    if (_session.undoStack.isEmpty) return;
+    _snapCtrl.stop();
+    _rewindCtrl.stop();
     HapticFeedback.selectionClick();
     final w = MediaQuery.sizeOf(context).width;
 
     final restored = _session.rewind();
-    if (restored == null) {
-      _isAnimating = false;
-      return;
-    }
+    if (restored == null) return;
 
     _rewindStartOffset = Offset(
-      restored.decision == SwipeDecision.keep ? w * 1.2 : -w * 1.2,
+      restored.decision == SwipeDecision.keep ? w * 1.15 : -w * 1.15,
       -12,
     );
     setState(() {
       _dragOffset = _rewindStartOffset;
+      _crossedThreshold = false;
     });
-    await _rewindCtrl.forward(from: 0.0);
-    if (!mounted) return;
-    setState(() {
-      _dragOffset = Offset.zero;
-      _isAnimating = false;
-    });
+    _rewindCtrl.forward(from: 0.0);
   }
 
   Future<void> _openTrashReview() async {
@@ -375,7 +490,7 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
 
     final trashCount = _session.trashQueue.length;
     final trashBytes = _session.trashQueueBytes;
-    final dragRatio = (_dragOffset.dx.abs() / (screenW * 0.28)).clamp(0.0, 1.0);
+    final dragRatio = (_dragOffset.dx.abs() / (screenW * 0.20)).clamp(0.0, 1.0);
 
     return PopScope(
       canPop: _session.trashQueue.isEmpty,
@@ -493,9 +608,14 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 520),
                       child: Padding(
+                        key: _cardStackKey,
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                        child: _session.isFinished
-                            ? _SwipeCompletionCard(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          alignment: Alignment.center,
+                          children: [
+                            if (_session.isFinished)
+                              _SwipeCompletionCard(
                                 keptCount: _session.keptPaths.length,
                                 trashCount: trashCount,
                                 trashBytes: trashBytes,
@@ -507,20 +627,35 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                                     : null,
                                 onDone: () => Navigator.of(context).pop(),
                               )
-                            : Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  for (var layer = 2; layer >= 0; layer--)
-                                    if (curIdx + layer < deck.length)
-                                      _buildStackCard(
-                                        item: deck[curIdx + layer],
-                                        layer: layer,
-                                        dragRatio: dragRatio,
-                                        screenW: screenW,
-                                        isDark: isDark,
-                                      ),
-                                ],
+                            else ...[
+                              for (var layer = 2; layer >= 0; layer--)
+                                if (curIdx + layer < deck.length)
+                                  _buildStackCard(
+                                    item: deck[curIdx + layer],
+                                    layer: layer,
+                                    dragRatio: dragRatio,
+                                    screenW: screenW,
+                                    isDark: isDark,
+                                  ),
+                            ],
+                            for (final exiting in _exitingCards)
+                              _ExitingCardOverlay(
+                                key: ValueKey('exit_${exiting.id}'),
+                                entry: exiting,
+                                isDark: isDark,
+                                imageMaxDim:
+                                    widget.cleaner.swipeImageMaxDimension,
+                                onCompleted: () {
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _exitingCards.removeWhere(
+                                      (e) => e.id == exiting.id,
+                                    );
+                                  });
+                                },
                               ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -551,8 +686,7 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                               : const Color(0xFFFF9F0A),
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
-                          enabled:
-                              _session.undoStack.isNotEmpty && !_isAnimating,
+                          enabled: _session.undoStack.isNotEmpty,
                           semanticLabel: 'Rewind',
                           onTap: _handleRewind,
                         ),
@@ -563,10 +697,9 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                           color: c.destructiveRed,
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
-                          enabled: !_isAnimating,
+                          enabled: true,
                           semanticLabel: 'Trash photo',
-                          onTap: () =>
-                              _triggerDecisionAnimation(SwipeDecision.trash),
+                          onTap: () => _commitSwipeDecision(SwipeDecision.trash),
                         ),
                         _SwipeActionCircleButton(
                           icon: CupertinoIcons.info,
@@ -575,7 +708,7 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                           color: c.primaryText,
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
-                          enabled: !_isAnimating,
+                          enabled: true,
                           semanticLabel: 'Details',
                           onTap: () => _openItemDetails(currentItem),
                         ),
@@ -586,10 +719,9 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                           color: const Color(0xFF30D158),
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
-                          enabled: !_isAnimating,
+                          enabled: true,
                           semanticLabel: 'Keep photo',
-                          onTap: () =>
-                              _triggerDecisionAnimation(SwipeDecision.keep),
+                          onTap: () => _commitSwipeDecision(SwipeDecision.keep),
                         ),
                       ],
                     ),
@@ -632,7 +764,6 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
         dragDx: isTop ? _dragOffset.dx : 0.0,
         dragRatio: isTop ? dragRatio : 0.0,
         imageMaxDim: widget.cleaner.swipeImageMaxDimension,
-        onTapPhoto: isTop ? () => _openLightbox(item) : null,
       ),
     );
 
@@ -645,15 +776,90 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
       );
     }
 
-    return GestureDetector(
-      onPanStart: _onPanStart,
-      onPanUpdate: _onPanUpdate,
-      onPanEnd: _onPanEnd,
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _onCardPointerDown,
+      onPointerMove: _onCardPointerMove,
+      onPointerUp: (e) => _onCardPointerUp(e, item),
+      onPointerCancel: _onCardPointerCancel,
       child: Transform.translate(
         offset: _dragOffset,
         child: Transform.rotate(
           angle: angle,
           child: cardBody,
+        ),
+      ),
+    );
+  }
+}
+
+class _ExitingCardOverlay extends StatefulWidget {
+  const _ExitingCardOverlay({
+    super.key,
+    required this.entry,
+    required this.isDark,
+    required this.imageMaxDim,
+    required this.onCompleted,
+  });
+
+  final _ExitingCardEntry entry;
+  final bool isDark;
+  final int imageMaxDim;
+  final VoidCallback onCompleted;
+
+  @override
+  State<_ExitingCardOverlay> createState() => _ExitingCardOverlayState();
+}
+
+class _ExitingCardOverlayState extends State<_ExitingCardOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.forward().whenComplete(widget.onCompleted);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final endAngle =
+        widget.entry.decision == SwipeDecision.keep ? 0.22 : -0.22;
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, child) {
+          final t = Curves.easeOutCubic.transform(_ctrl.value);
+          final offset = Offset.lerp(
+            widget.entry.startOffset,
+            widget.entry.endOffset,
+            t,
+          )!;
+          final angle =
+              widget.entry.startAngle + (endAngle - widget.entry.startAngle) * t;
+          return Opacity(
+            opacity: (1.0 - (t * 0.15)).clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: offset,
+              child: Transform.rotate(angle: angle, child: child),
+            ),
+          );
+        },
+        child: _SwipePhotoCard(
+          item: widget.entry.item,
+          isDark: widget.isDark,
+          dragDx: widget.entry.decision == SwipeDecision.keep ? 120.0 : -120.0,
+          dragRatio: 1.0,
+          imageMaxDim: widget.imageMaxDim,
         ),
       ),
     );
@@ -667,7 +873,6 @@ class _SwipePhotoCard extends StatelessWidget {
     required this.dragDx,
     required this.dragRatio,
     this.imageMaxDim = 1440,
-    this.onTapPhoto,
   });
 
   final SwipePhotoItem item;
@@ -675,7 +880,6 @@ class _SwipePhotoCard extends StatelessWidget {
   final double dragDx;
   final double dragRatio;
   final int imageMaxDim;
-  final VoidCallback? onTapPhoto;
 
   static const List<String> _months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -695,9 +899,7 @@ class _SwipePhotoCard extends StatelessWidget {
     final footerBg =
         isDark ? const Color(0xFF131720) : const Color(0xFFF6F8FC);
 
-    return GestureDetector(
-      onTap: onTapPhoto,
-      child: Container(
+    return Container(
         decoration: ShapeDecoration(
           color: canvasColor,
           shape: ContinuousRectangleBorder(
@@ -821,8 +1023,7 @@ class _SwipePhotoCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

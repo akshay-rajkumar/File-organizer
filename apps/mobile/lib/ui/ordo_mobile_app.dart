@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -4047,13 +4048,13 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                       style: _IosTypography.body(isDark),
                     ),
                     subtitle: Text(
-                      'Ordo — Smart File & Storage Cleaner · v1.1.1',
+                      'Ordo — Smart File & Storage Cleaner · v1.1.2',
                       style: _IosTypography.secondary(isDark),
                     ),
                     onTap: () => showLicensePage(
                       context: context,
                       applicationName: 'Ordo',
-                      applicationVersion: '1.1.1',
+                      applicationVersion: '1.1.2',
                     ),
                   ),
                 ],

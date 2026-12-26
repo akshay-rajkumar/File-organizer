@@ -4,6 +4,7 @@ import '../models/file_entry.dart';
 import '../models/move_operation.dart';
 import '../ports/file_system_adapter.dart';
 import '../utils/virtual_path.dart';
+import 'ai_classifier.dart';
 
 class CandidateMove {
   const CandidateMove({
@@ -24,9 +25,10 @@ class CandidateMove {
 }
 
 class DuplicateDetector {
-  DuplicateDetector(this.fs);
+  DuplicateDetector(this.fs, {this.caseInsensitivePaths = false});
 
   final FileSystemAdapter fs;
+  final bool caseInsensitivePaths;
 
   Future<String> computeSha256(String path) async {
     final currentFs = fs;
@@ -77,6 +79,16 @@ class DuplicateDetector {
     final occupiedPaths = <String>{
       for (final dup in existingDuplicates) dup.path,
     };
+    final occupiedLower = <String>{
+      for (final dup in existingDuplicates) dup.path.toLowerCase(),
+    };
+    bool isOccupied(String path) =>
+        occupiedPaths.contains(path) ||
+        (caseInsensitivePaths && occupiedLower.contains(path.toLowerCase()));
+    void markOccupied(String path) {
+      occupiedPaths.add(path);
+      occupiedLower.add(path.toLowerCase());
+    }
 
     // Pre-populate occupied paths and size/hash tracking per category directory.
     final existingByCategory = <String, List<FileEntry>>{};
@@ -86,7 +98,7 @@ class DuplicateDetector {
       final existing = await listExisting(categoryDir);
       existingByCategory[categoryDir] = existing;
       for (final file in existing) {
-        occupiedPaths.add(file.path);
+        markOccupied(file.path);
       }
 
       final sizeMap = <int, List<String>>{};
@@ -116,13 +128,16 @@ class DuplicateDetector {
     final results = <MoveOperation>[];
 
     for (final candidate in candidates) {
+      final safeFilename = AiClassifier.sanitizeStorageFilename(
+        candidate.targetFilename,
+      );
       final categoryDir = VirtualPath.join(targetDir, candidate.targetCategory);
       final sizeGroup = sizeGroupsByCategory[categoryDir]!;
       final existingInCategory = existingByCategory[categoryDir]!;
-      final desiredPath = VirtualPath.join(categoryDir, candidate.targetFilename);
+      final desiredPath = VirtualPath.join(categoryDir, safeFilename);
 
       final hasSizePeers = (sizeGroup[candidate.entry.sizeBytes]?.length ?? 0) > 1;
-      final hasNameCollision = occupiedPaths.contains(desiredPath);
+      final hasNameCollision = isOccupied(desiredPath);
 
       String? candidateHash;
       if (hasSizePeers || hasNameCollision) {
@@ -146,10 +161,10 @@ class DuplicateDetector {
         if (categoryHashes.contains(candidateHash)) {
           final dupDest = _resolveCollisionPath(
             duplicatesDir,
-            candidate.targetFilename,
-            occupiedPaths,
+            safeFilename,
+            isOccupied,
           );
-          occupiedPaths.add(dupDest);
+          markOccupied(dupDest);
           results.add(
             MoveOperation(
               sourcePath: candidate.entry.path,
@@ -171,12 +186,12 @@ class DuplicateDetector {
       final resolvedDest = hasNameCollision
           ? _resolveCollisionPath(
               categoryDir,
-              candidate.targetFilename,
-              occupiedPaths,
+              safeFilename,
+              isOccupied,
             )
           : desiredPath;
 
-      occupiedPaths.add(resolvedDest);
+      markOccupied(resolvedDest);
       final renamedForCollision = resolvedDest != desiredPath;
       final reason = renamedForCollision
           ? '${candidate.reason} (renamed to avoid filename collision)'
@@ -201,10 +216,10 @@ class DuplicateDetector {
   static String _resolveCollisionPath(
     String directory,
     String filename,
-    Set<String> occupiedPaths,
+    bool Function(String candidate) isOccupied,
   ) {
     final initial = VirtualPath.join(directory, filename);
-    if (!occupiedPaths.contains(initial)) {
+    if (!isOccupied(initial)) {
       return initial;
     }
 
@@ -216,7 +231,7 @@ class DuplicateDetector {
     var counter = 1;
     while (true) {
       final candidate = VirtualPath.join(directory, '$stem ($counter)$ext');
-      if (!occupiedPaths.contains(candidate)) {
+      if (!isOccupied(candidate)) {
         return candidate;
       }
       counter++;

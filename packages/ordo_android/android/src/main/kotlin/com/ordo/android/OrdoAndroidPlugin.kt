@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
+import kotlin.math.roundToInt
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -132,6 +134,57 @@ class OrdoAndroidPlugin :
                         result.success(scannedCount)
                     }
                 }
+            }
+            "notifyFilesMoved" -> {
+                val rawMoves = call.argument<List<Map<String, Any?>>>("moves") ?: emptyList()
+                val pairs = rawMoves.mapNotNull { m ->
+                    val oldPath = (m["oldPath"] as? String)?.trim() ?: ""
+                    val newPath = (m["newPath"] as? String)?.trim() ?: ""
+                    if (oldPath.isEmpty() && newPath.isEmpty()) null else Pair(oldPath, newPath)
+                }
+                ioScope.launch {
+                    val syncedCount = storageOps.notifyFilesMoved(pairs)
+                    withContext(Dispatchers.Main) {
+                        result.success(syncedCount)
+                    }
+                }
+            }
+            "setSwipeGestureExclusionRects" -> {
+                val activity = activityBinding?.activity
+                val decorView = activity?.window?.decorView
+                if (decorView == null) {
+                    result.success(false)
+                    return
+                }
+                val rawRects = call.argument<List<Map<String, Any?>>>("rects") ?: emptyList()
+                if (rawRects.isEmpty()) {
+                    decorView.systemGestureExclusionRects = emptyList()
+                    result.success(true)
+                    return
+                }
+                val density = appContext.resources.displayMetrics.density
+                val maxBandPx = (200f * density).roundToInt().coerceAtLeast(1)
+                val rects = rawRects.mapNotNull { r ->
+                    val left = (r["left"] as? Number)?.toDouble()?.roundToInt() ?: return@mapNotNull null
+                    val top = (r["top"] as? Number)?.toDouble()?.roundToInt() ?: return@mapNotNull null
+                    val right = (r["right"] as? Number)?.toDouble()?.roundToInt() ?: return@mapNotNull null
+                    val bottom = (r["bottom"] as? Number)?.toDouble()?.roundToInt() ?: return@mapNotNull null
+                    if (right <= left || bottom <= top) return@mapNotNull null
+                    val height = bottom - top
+                    val clampedTop: Int
+                    val clampedBottom: Int
+                    if (height > maxBandPx) {
+                        val mid = (top + bottom) / 2
+                        clampedTop = mid - (maxBandPx / 2)
+                        clampedBottom = clampedTop + maxBandPx
+                    } else {
+                        clampedTop = top
+                        clampedBottom = bottom
+                    }
+                    Rect(left.coerceAtLeast(0), clampedTop.coerceAtLeast(0), right.coerceAtLeast(0), clampedBottom.coerceAtLeast(0))
+                }
+                decorView.systemGestureExclusionRects = rects
+                result.success(true)
             }
             "getStorageStats" -> {
                 ioScope.launch {

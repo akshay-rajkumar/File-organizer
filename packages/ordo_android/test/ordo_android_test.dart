@@ -149,6 +149,67 @@ void main() {
       expect(await Directory(p.join(sandbox.path, 'Duplicates')).exists(), isFalse);
       expect(await Directory(p.join(sandbox.path, 'Archive')).exists(), isFalse);
     });
+
+    test('case-insensitive same-path move does not truncate or delete source file', () async {
+      final adapter = AndroidDirectFsAdapter();
+      final source = File(p.join(sandbox.path, 'Report.pdf'));
+      await source.writeAsString('important-report-content');
+      final origHash = await adapter.computeSha256(source.path);
+
+      await adapter.moveFile(source.path, p.join(sandbox.path, 'report.pdf'));
+
+      expect(await source.exists(), isTrue);
+      expect(await source.length(), 'important-report-content'.length);
+      expect(await adapter.computeSha256(source.path), origHash);
+    });
+
+    test('verified copy fallback produces identical SHA-256 and failed/partial copy leaves source 100% intact', () async {
+      final adapter = AndroidDirectFsAdapter();
+      final payload = utf8.encode('hello-android-11-fuse-verified-atomic-copy' * 20);
+      final srcFile = File(p.join(sandbox.path, 'invoice_atomic.pdf'));
+      await srcFile.writeAsBytes(payload);
+      final origHash = await adapter.computeSha256(srcFile.path);
+
+      final destDir = Directory(p.join(sandbox.path, 'Finance'));
+      await destDir.create(recursive: true);
+
+      // 1. Fault-injected partial/corrupted temp copy must abort, clean .ordo_tmp_*,
+      //    and keep source 100% intact with identical SHA-256.
+      await expectLater(
+        () => AndroidDirectFsAdapter.atomicMoveFile(
+          srcFile.path,
+          p.join(destDir.path, 'invoice_atomic.pdf'),
+          forceCopyFallback: true,
+          faultInjectBeforeClose: (_, sink) {
+            sink.add(const [1, 2, 3, 4]); // Corrupt length & SHA-256
+          },
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect(await srcFile.exists(), isTrue);
+      expect(await adapter.computeSha256(srcFile.path), origHash);
+      final leftoverTemps = destDir
+          .listSync()
+          .where((e) => p.basename(e.path).startsWith('.ordo_tmp_'));
+      expect(leftoverTemps, isEmpty);
+
+      // 2. Validated fallback copy succeeds with bit-identical SHA-256 and cleans source.
+      final finalDest = await AndroidDirectFsAdapter.atomicMoveFile(
+        srcFile.path,
+        p.join(destDir.path, 'invoice:bad*?  .pdf.'),
+        forceCopyFallback: true,
+      );
+
+      expect(p.basename(finalDest), 'invoice_bad__.pdf');
+      expect(await File(finalDest).exists(), isTrue);
+      expect(await adapter.computeSha256(finalDest), origHash);
+      expect(await srcFile.exists(), isFalse);
+      final tempsAfter = destDir
+          .listSync()
+          .where((e) => p.basename(e.path).startsWith('.ordo_tmp_'));
+      expect(tempsAfter, isEmpty);
+    });
   });
 
   group('AndroidStorageBridge MethodChannel', () {
@@ -251,6 +312,11 @@ void main() {
               'supportsVulkan11': false,
               'tier': 'low',
             };
+          case 'notifyFilesMoved':
+            final moves = (call.arguments as Map)['moves'] as List;
+            return moves.length;
+          case 'setSwipeGestureExclusionRects':
+            return true;
           default:
             return null;
         }
@@ -325,6 +391,22 @@ void main() {
       // Cached in memory on subsequent call:
       await bridge.getDevicePerformanceProfile();
 
+      expect(
+        await bridge.notifyFilesMoved([
+          (
+            oldPath: '/storage/emulated/0/Download/a.pdf',
+            newPath: '/storage/emulated/0/Download/Finance/a.pdf',
+          ),
+        ]),
+        1,
+      );
+      expect(
+        await bridge.setSwipeGestureExclusionRects([
+          (left: 0, top: 100, right: 64, bottom: 400),
+        ]),
+        isTrue,
+      );
+
       // Second getVideoThumbnail hit memory cache, so MethodChannel was called only once.
       expect(calls, [
         'hasAllFilesAccess',
@@ -342,6 +424,8 @@ void main() {
         'compressVideo',
         'cancelVideoCompression',
         'getDevicePerformanceProfile',
+        'notifyFilesMoved',
+        'setSwipeGestureExclusionRects',
       ]);
     });
   });

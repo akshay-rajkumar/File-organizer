@@ -1257,6 +1257,12 @@ class CleanerController extends ChangeNotifier {
     }
   }
 
+  Future<bool> updateSwipeGestureExclusionRects(
+    List<({int left, int top, int right, int bottom})> rects,
+  ) {
+    return _bridge.setSwipeGestureExclusionRects(rects);
+  }
+
   static String formatCount(int count) {
     final negative = count < 0;
     final digits = count.abs().toString();

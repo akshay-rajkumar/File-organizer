@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:ordo_core/ordo_core.dart';
+import 'package:uuid/uuid.dart';
 
 class DirectorySummary {
   const DirectorySummary({
@@ -228,45 +230,271 @@ class AndroidDirectFsAdapter extends BaseFileSystemAdapter {
     await Directory(path).create(recursive: true);
   }
 
-  @override
-  Future<void> moveFile(String sourcePath, String destinationPath) async {
-    if (isRestrictedSystemPath(sourcePath) || isRestrictedSystemPath(destinationPath)) {
-      throw FileSystemException('Restricted Android path cannot be moved', sourcePath);
+  static const int _fullHashVerifyLimitBytes = 50 * 1024 * 1024; // 50 MB
+  static const int _blockSampleBytes = 64 * 1024; // 64 KB head/tail blocks
+
+  /// Case-insensitive same-path comparison for Android FUSE / FAT32 storage.
+  static bool isCaseInsensitiveSamePath(String pathA, String pathB) {
+    final normA = p.posix.normalize(pathA.replaceAll('\\', '/'));
+    final normB = p.posix.normalize(pathB.replaceAll('\\', '/'));
+    if (normA.toLowerCase() == normB.toLowerCase()) return true;
+    try {
+      final resolvedA = p.posix.normalize(
+        File(pathA).resolveSymbolicLinksSync().replaceAll('\\', '/'),
+      );
+      final resolvedB = p.posix.normalize(
+        File(pathB).resolveSymbolicLinksSync().replaceAll('\\', '/'),
+      );
+      return resolvedA.toLowerCase() == resolvedB.toLowerCase();
+    } on FileSystemException {
+      return false;
     }
-    if (shouldSkipEntryName(p.basename(sourcePath))) {
-      throw FileSystemException('Skipped protected or temporary file', sourcePath);
-    }
-    await Isolate.run(() => _moveFileIsolate(sourcePath, destinationPath));
   }
 
-  static void _moveFileIsolate(String sourcePath, String destinationPath) {
-    final src = File(sourcePath);
-    final dst = File(destinationPath);
-    dst.parent.createSync(recursive: true);
-
-    try {
-      src.renameSync(destinationPath);
-    } on FileSystemException catch (e) {
-      // Fall back to verified copy + delete on cross-mount/FUSE EXDEV (18) or
-      // OEM scoped-bridge permission quirks.
-      if (e.osError?.errorCode == 18 || e.osError?.errorCode == 1) {
-        final expectedLen = src.lengthSync();
-        src.copySync(destinationPath);
-        final copiedLen = dst.lengthSync();
-        if (copiedLen != expectedLen) {
-          if (dst.existsSync()) {
-            dst.deleteSync();
-          }
-          throw FileSystemException(
-            'Copy verification failed ($copiedLen != $expectedLen bytes)',
-            destinationPath,
-          );
+  /// Resolves a collision-safe destination path under [directory] using
+  /// case-insensitive directory checks so existing files are never overwritten.
+  static String resolveSafeDestinationPath(
+    String directoryPath,
+    String rawFilename,
+  ) {
+    final sanitizedName = AiClassifier.sanitizeStorageFilename(rawFilename);
+    final dir = Directory(directoryPath);
+    final existingLower = <String>{};
+    if (dir.existsSync()) {
+      try {
+        for (final entity in dir.listSync(followLinks: false)) {
+          existingLower.add(p.basename(entity.path).toLowerCase());
         }
-        src.deleteSync();
-      } else {
-        rethrow;
+      } on FileSystemException {
+        // Fallback below if directory listing is unavailable.
       }
     }
+
+    var candidateName = sanitizedName;
+    if (existingLower.contains(candidateName.toLowerCase()) ||
+        FileSystemEntity.typeSync(
+              p.join(directoryPath, candidateName),
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.notFound) {
+      final dotIndex = sanitizedName.lastIndexOf('.');
+      final hasExt = dotIndex > 0 && dotIndex < sanitizedName.length - 1;
+      final stem = hasExt ? sanitizedName.substring(0, dotIndex) : sanitizedName;
+      final ext = hasExt ? sanitizedName.substring(dotIndex) : '';
+      var counter = 1;
+      while (counter < 10000) {
+        final next = '$stem ($counter)$ext';
+        final full = p.join(directoryPath, next);
+        if (!existingLower.contains(next.toLowerCase()) &&
+            FileSystemEntity.typeSync(full, followLinks: false) ==
+                FileSystemEntityType.notFound) {
+          candidateName = next;
+          break;
+        }
+        counter++;
+      }
+    }
+    return p.join(directoryPath, candidateName);
+  }
+
+  @override
+  Future<void> moveFile(String sourcePath, String destinationPath) async {
+    if (isRestrictedSystemPath(sourcePath) ||
+        isRestrictedSystemPath(destinationPath)) {
+      throw FileSystemException(
+        'Restricted Android path cannot be moved',
+        sourcePath,
+      );
+    }
+    if (shouldSkipEntryName(p.basename(sourcePath))) {
+      throw FileSystemException(
+        'Skipped protected or temporary file',
+        sourcePath,
+      );
+    }
+    if (isCaseInsensitiveSamePath(sourcePath, destinationPath)) {
+      // Android FUSE is case-insensitive: moving onto the same path must no-op,
+      // never copy+delete or truncate.
+      return;
+    }
+    await Isolate.run(() => atomicMoveFile(sourcePath, destinationPath));
+  }
+
+  /// Corruption-proof transactional file move runnable inside a background isolate
+  /// or directly in tests with optional copy-fallback testing hooks.
+  @visibleForTesting
+  static Future<String> atomicMoveFile(
+    String sourcePath,
+    String destinationPath, {
+    bool forceCopyFallback = false,
+    @visibleForTesting
+    void Function(String tempPath, IOSink sink)? faultInjectBeforeClose,
+  }) async {
+    if (isCaseInsensitiveSamePath(sourcePath, destinationPath)) {
+      return destinationPath;
+    }
+
+    final src = File(sourcePath);
+    final srcType = FileSystemEntity.typeSync(sourcePath, followLinks: false);
+    if (srcType == FileSystemEntityType.notFound) {
+      throw FileSystemException('Source file no longer exists', sourcePath);
+    }
+    if (srcType == FileSystemEntityType.link || srcType != FileSystemEntityType.file) {
+      throw FileSystemException('Refused moving non-regular or symlink entry', sourcePath);
+    }
+
+    final stat1 = src.statSync();
+    final expectedBytes = stat1.size;
+    if (src.lengthSync() != expectedBytes) {
+      throw FileSystemException(
+        'Source file is actively changing and was skipped',
+        sourcePath,
+      );
+    }
+
+    final rawDestDir = p.dirname(destinationPath);
+    final dstParent = Directory(rawDestDir);
+    if (!dstParent.existsSync()) {
+      dstParent.createSync(recursive: true);
+    }
+
+    final safeDestPath = resolveSafeDestinationPath(
+      rawDestDir,
+      p.basename(destinationPath),
+    );
+    if (isCaseInsensitiveSamePath(sourcePath, safeDestPath)) {
+      return safeDestPath;
+    }
+
+    final dstFile = File(safeDestPath);
+
+    // Step A: Fast atomic rename when on same mount and FUSE accepts rename.
+    if (!forceCopyFallback) {
+      try {
+        src.renameSync(safeDestPath);
+        if (dstFile.existsSync() && dstFile.lengthSync() == expectedBytes) {
+          return safeDestPath;
+        }
+        throw FileSystemException(
+          'Post-rename verification failed at destination',
+          safeDestPath,
+        );
+      } on FileSystemException {
+        // Proceed to verified atomic temp-file copy fallback below.
+        if (src.existsSync() && dstFile.existsSync() && dstFile.lengthSync() != expectedBytes) {
+          try {
+            dstFile.deleteSync();
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Step B: Verified atomic copy fallback via hidden temp sibling file.
+    final safeName = AiClassifier.sanitizeStorageFilename(p.basename(safeDestPath));
+    final tempPath = p.join(
+      rawDestDir,
+      '.ordo_tmp_${const Uuid().v4().replaceAll('-', '').substring(0, 12)}_$safeName',
+    );
+    final tempFile = File(tempPath);
+
+    try {
+      IOSink? sink;
+      try {
+        sink = tempFile.openWrite(mode: FileMode.writeOnly);
+        await sink.addStream(src.openRead());
+        faultInjectBeforeClose?.call(tempPath, sink);
+        await sink.flush();
+      } finally {
+        await sink?.close();
+      }
+
+      if (!tempFile.existsSync() || tempFile.lengthSync() != expectedBytes) {
+        throw FileSystemException(
+          'Copied temp file size mismatch (${tempFile.existsSync() ? tempFile.lengthSync() : -1} != $expectedBytes bytes)',
+          tempPath,
+        );
+      }
+
+      // Verify full content integrity BEFORE deleting source.
+      if (expectedBytes <= _fullHashVerifyLimitBytes) {
+        final srcHash = (await sha256.bind(src.openRead()).first).toString();
+        final tmpHash = (await sha256.bind(tempFile.openRead()).first).toString();
+        if (srcHash != tmpHash) {
+          throw FileSystemException(
+            'Copied temp file SHA-256 verification failed',
+            tempPath,
+          );
+        }
+      } else {
+        final headTailMatch = await _verifyHeadAndTailMatch(
+          src,
+          tempFile,
+          expectedBytes,
+        );
+        if (!headTailMatch) {
+          throw FileSystemException(
+            'Copied large file header/footer verification failed',
+            tempPath,
+          );
+        }
+      }
+
+      // Rename verified temp file to final destination, then verify again.
+      tempFile.renameSync(safeDestPath);
+      if (!dstFile.existsSync() || dstFile.lengthSync() != expectedBytes) {
+        throw FileSystemException(
+          'Final atomic rename verification failed at destination',
+          safeDestPath,
+        );
+      }
+
+      // Delete original ONLY after destination passed full verification.
+      src.deleteSync();
+      return safeDestPath;
+    } catch (_) {
+      if (tempFile.existsSync()) {
+        try {
+          tempFile.deleteSync();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  static Future<bool> _verifyHeadAndTailMatch(
+    File src,
+    File tmp,
+    int totalBytes,
+  ) async {
+    final blockLen = totalBytes < _blockSampleBytes ? totalBytes : _blockSampleBytes;
+    final srcRaf = src.openSync(mode: FileMode.read);
+    final tmpRaf = tmp.openSync(mode: FileMode.read);
+    try {
+      final srcHead = srcRaf.readSync(blockLen);
+      final tmpHead = tmpRaf.readSync(blockLen);
+      if (!_bytesEqual(srcHead, tmpHead)) return false;
+
+      if (totalBytes > blockLen) {
+        final tailOffset = totalBytes - blockLen;
+        srcRaf.setPositionSync(tailOffset);
+        tmpRaf.setPositionSync(tailOffset);
+        final srcTail = srcRaf.readSync(blockLen);
+        final tmpTail = tmpRaf.readSync(blockLen);
+        if (!_bytesEqual(srcTail, tmpTail)) return false;
+      }
+      return true;
+    } finally {
+      srcRaf.closeSync();
+      tmpRaf.closeSync();
+    }
+  }
+
+  static bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override

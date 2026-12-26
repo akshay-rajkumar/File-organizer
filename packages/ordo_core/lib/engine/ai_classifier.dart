@@ -582,6 +582,50 @@ class AiClassifier {
     return cleaned.isEmpty ? 'Others' : cleaned;
   }
 
+  /// Sanitizes a regular or AI-suggested filename for FAT32 / Android FUSE /
+  /// POSIX storage by stripping control chars (`0x00–0x1F`, `0x7F`), path
+  /// separators, traversal sequences, illegal chars (`<>:"|?*`), and trailing
+  /// dots/spaces while preserving the extension cleanly.
+  static String sanitizeStorageFilename(String raw) {
+    var cleaned = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
+    if (cleaned.isEmpty) return 'renamed_file';
+
+    final segments = cleaned
+        .split(RegExp(r'[/\\]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty && s != '.' && s != '..')
+        .toList();
+    cleaned = segments.isEmpty ? 'renamed_file' : segments.last;
+
+    cleaned = cleaned
+        .replaceAll('..', '')
+        .replaceAll(RegExp(r'[<>:"|?*]'), '_')
+        .replaceFirst(RegExp(r'^\.+'), '')
+        .replaceAll(RegExp(r'[\s.]+$'), '')
+        .trim();
+
+    if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
+      return 'renamed_file';
+    }
+
+    final dotIndex = cleaned.lastIndexOf('.');
+    if (dotIndex > 0 && dotIndex < cleaned.length - 1) {
+      final stem = cleaned
+          .substring(0, dotIndex)
+          .replaceAll(RegExp(r'[\s.]+$'), '')
+          .trim();
+      final ext = cleaned
+          .substring(dotIndex + 1)
+          .replaceAll(RegExp(r'[\s.]+$'), '')
+          .trim();
+      if (stem.isNotEmpty && ext.isNotEmpty) {
+        return '$stem.$ext';
+      }
+      if (stem.isNotEmpty) return stem;
+    }
+    return cleaned;
+  }
+
   /// Sanitizes an AI-suggested filename, preserves [originalExtension], strips
   /// traversal chars, and enforces max length of 80 characters.
   static String? sanitizeFilename(
@@ -590,7 +634,7 @@ class AiClassifier {
     required String originalExtension,
   }) {
     if (raw == null) return null;
-    var cleaned = raw.replaceAll('\x00', '').trim();
+    var cleaned = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
     if (cleaned.isEmpty) return null;
 
     // If the model included directory segments, take only the final non-empty segment.
@@ -604,7 +648,8 @@ class AiClassifier {
 
     cleaned = cleaned
         .replaceAll('..', '')
-        .replaceAll(RegExp(r'[\r\n\t<>:"|?*]'), '')
+        .replaceAll(RegExp(r'[<>:"|?*]'), '')
+        .replaceAll(RegExp(r'[\s.]+$'), '')
         .trim();
 
     // Prevent hidden filenames.
@@ -616,9 +661,13 @@ class AiClassifier {
     final extWithDot =
         originalExtension.isNotEmpty ? '.${originalExtension.toLowerCase()}' : '';
 
-    var stem = p.basenameWithoutExtension(cleaned).trim();
+    var stem = p.basenameWithoutExtension(cleaned)
+        .replaceAll(RegExp(r'[\s.]+$'), '')
+        .trim();
     if (stem.isEmpty) {
-      stem = p.basenameWithoutExtension(originalName);
+      stem = p.basenameWithoutExtension(originalName)
+          .replaceAll(RegExp(r'[\s.]+$'), '')
+          .trim();
     }
 
     final maxStemLength = (80 - extWithDot.length).clamp(1, 80);

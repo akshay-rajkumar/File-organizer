@@ -16,10 +16,12 @@ class Planner {
     SafetyGuard? safetyGuard,
     RuleEngine? ruleEngine,
     DuplicateDetector? duplicateDetector,
+    bool caseInsensitivePaths = false,
     Uuid? uuid,
   })  : safetyGuard = safetyGuard ?? const SafetyGuard(),
         ruleEngine = ruleEngine ?? RuleEngine(),
-        duplicateDetector = duplicateDetector ?? DuplicateDetector(fs),
+        duplicateDetector = duplicateDetector ??
+            DuplicateDetector(fs, caseInsensitivePaths: caseInsensitivePaths),
         _uuid = uuid ?? const Uuid();
 
   final FileSystemAdapter fs;

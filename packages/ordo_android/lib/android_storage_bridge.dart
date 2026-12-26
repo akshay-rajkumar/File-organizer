@@ -247,6 +247,54 @@ class AndroidStorageBridge {
     return _invokeMediaPathMethod('notifyFilesDeleted', paths);
   }
 
+  /// Syncs moved files with Android's MediaStore + MediaScanner: removes stale
+  /// entries for `oldPath` and re-indexes `newPath` immediately so Gallery /
+  /// File Manager never show 0-byte ghost or corrupted entries.
+  Future<int> notifyFilesMoved(
+    List<({String oldPath, String newPath})> moves,
+  ) async {
+    final payload = [
+      for (final m in moves)
+        if (m.oldPath.trim().isNotEmpty || m.newPath.trim().isNotEmpty)
+          {'oldPath': m.oldPath.trim(), 'newPath': m.newPath.trim()},
+    ];
+    if (payload.isEmpty) return 0;
+    try {
+      final count = await _channel.invokeMethod<int>('notifyFilesMoved', {
+        'moves': payload,
+      });
+      return count ?? payload.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Sets system gesture exclusion rectangles (clamped to Android's 200dp
+  /// vertical edge limit on native side) in physical pixels, or clears with `[]`.
+  Future<bool> setSwipeGestureExclusionRects(
+    List<({int left, int top, int right, int bottom})> rects,
+  ) async {
+    try {
+      final applied = await _channel.invokeMethod<bool>(
+        'setSwipeGestureExclusionRects',
+        {
+          'rects': [
+            for (final r in rects)
+              {
+                'left': r.left,
+                'top': r.top,
+                'right': r.right,
+                'bottom': r.bottom,
+              },
+          ],
+        },
+      );
+      return applied ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<int> _invokeMediaPathMethod(String method, List<String> paths) async {
     final clean = paths
         .map((p) => p.trim())

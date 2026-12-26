@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
@@ -142,6 +143,65 @@ internal class StorageOperations(private val context: Context) {
             }
         }
         return withTimeoutOrNull(400L) { done.await() } ?: cleanPaths.size
+    }
+
+    /**
+     * Dual-path MediaStore + MediaScanner sync for moved files on Android 11+ FUSE:
+     * 1) Deletes stale MediaStore rows at every oldPath that no longer exists on disk,
+     *    preventing 0-byte ghost/corrupted thumbnails in Gallery and Files apps.
+     * 2) Runs MediaScannerConnection.scanFile on both oldPath and newPath (with resolved MIME
+     *    types for newPath) so moved files index immediately.
+     */
+    suspend fun notifyFilesMoved(moves: List<Pair<String, String>>): Int {
+        if (moves.isEmpty()) return 0
+        val pathsToScan = ArrayList<String>(moves.size * 2)
+        val mimeTypesToScan = ArrayList<String?>(moves.size * 2)
+        val filesUri = MediaStore.Files.getContentUri("external")
+
+        for ((rawOld, rawNew) in moves) {
+            val oldPath = rawOld.trim()
+            val newPath = rawNew.trim()
+
+            if (oldPath.isNotEmpty()) {
+                val oldFile = File(oldPath)
+                if (!oldFile.exists()) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        context.contentResolver.delete(
+                            filesUri,
+                            "${MediaStore.MediaColumns.DATA} = ?",
+                            arrayOf(oldPath),
+                        )
+                    } catch (_: Throwable) {
+                        // Best-effort OEM MediaStore cleanup; MediaScanner below also reconciles.
+                    }
+                    pathsToScan.add(oldPath)
+                    mimeTypesToScan.add(null)
+                }
+            }
+
+            if (newPath.isNotEmpty()) {
+                val newFile = File(newPath)
+                if (newFile.exists()) {
+                    pathsToScan.add(newPath)
+                    mimeTypesToScan.add(inferMimeType(newFile.name) ?: "*/*")
+                }
+            }
+        }
+
+        if (pathsToScan.isEmpty()) return 0
+        val done = CompletableDeferred<Int>()
+        val remaining = AtomicInteger(pathsToScan.size)
+        MediaScannerConnection.scanFile(
+            context,
+            pathsToScan.toTypedArray(),
+            mimeTypesToScan.toTypedArray(),
+        ) { _, _ ->
+            if (remaining.decrementAndGet() <= 0 && !done.isCompleted) {
+                done.complete(pathsToScan.size)
+            }
+        }
+        return withTimeoutOrNull(1200L) { done.await() } ?: pathsToScan.size
     }
 
     fun getStorageStats(): Map<String, Long> {

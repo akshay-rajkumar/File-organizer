@@ -83,6 +83,15 @@ void main() {
             final raw = (call.arguments as Map)['paths'] as List;
             mediaScannedPaths.addAll(raw.map((e) => e.toString()));
             return raw.length;
+          case 'notifyFilesMoved':
+            final moves = (call.arguments as Map)['moves'] as List;
+            for (final item in moves.whereType<Map>()) {
+              final oldP = item['oldPath']?.toString() ?? '';
+              final newP = item['newPath']?.toString() ?? '';
+              if (oldP.isNotEmpty) mediaScannedPaths.add(oldP);
+              if (newP.isNotEmpty) mediaScannedPaths.add(newP);
+            }
+            return moves.length;
           case 'notifyFilesDeleted':
             final raw = (call.arguments as Map)['paths'] as List;
             return raw.length;
@@ -1919,5 +1928,140 @@ void main() {
     // Simulate OS memory pressure trim cleanly
     controller.handleMemoryPressure();
     PaintingBinding.instance.imageCache.clearLiveImages();
+  });
+
+  testWidgets('Rapid consecutive Swipe Clean flings, pointer-cancel recovery & pre-apply permission gate', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory downloadsDir;
+    late Directory camDir;
+    late Directory supportDir;
+    late MobileController controller;
+    final movedSyncCalls = <List<dynamic>>[];
+    var accessGranted = true;
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_rapid_$suffix');
+      downloadsDir = Directory(p.join(rootSandbox.path, 'Download'));
+      camDir = Directory(p.join(rootSandbox.path, 'DCIM', 'Camera'));
+      supportDir = Directory('/tmp/ordo_rapid_sup_$suffix');
+      await downloadsDir.create(recursive: true);
+      await camDir.create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      final baseTime = DateTime.utc(2026, 12, 18, 12, 0);
+      final samplePdf = File(p.join(downloadsDir.path, 'contract_2026.pdf'));
+      await samplePdf.writeAsString('contract-bytes');
+      await samplePdf.setLastModified(baseTime);
+
+      for (var i = 1; i <= 4; i++) {
+        final f = File(p.join(camDir.path, 'IMG_rapid_$i.png'));
+        await f.writeAsBytes(
+          const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+        );
+        await f.setLastModified(baseTime.add(Duration(minutes: i)));
+      }
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return accessGranted;
+          case 'getStandardDirectories':
+            return [
+              {'id': 'downloads', 'name': 'Downloads', 'path': downloadsDir.path, 'exists': true},
+              {'id': 'root', 'name': 'Root', 'path': rootSandbox.path, 'exists': true},
+            ];
+          case 'notifyFilesMoved':
+            movedSyncCalls.add((call.arguments as Map)['moves'] as List);
+            return movedSyncCalls.last.length;
+          case 'setSwipeGestureExclusionRects':
+            return true;
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+      await controller.scan();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    // 1. Pre-apply permission gate: if access is revoked in Settings, executeSelected pauses cleanly
+    accessGranted = false;
+    final blockedBatch = await tester.runAsync(() => controller.executeSelected());
+    expect(blockedBatch, isNull);
+    expect(controller.hasAllFilesAccess, isFalse);
+
+    // Restore permission -> executeSelected moves & calls notifyFilesMoved
+    accessGranted = true;
+    await tester.runAsync(() => controller.handleAppResumed());
+    final executedBatch = await tester.runAsync(() => controller.executeSelected());
+    expect(executedBatch?.successCount, 1);
+    expect(movedSyncCalls, hasLength(1));
+
+    // 2. Rapid consecutive Swipe Clean flings + pointer cancel recovery
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    final swipeTabBarItem = find.descendant(
+      of: find.byType(GlassTabBar),
+      matching: find.text('Swipe'),
+    );
+    await tester.tap(swipeTabBarItem.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    for (var i = 0; i < 40 &&
+        (controller.cleaner.isScanningSwipe ||
+            controller.cleaner.swipeScanResult == null); i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Camera'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 of 4'), findsOneWidget);
+
+    // Simulated interrupted touch (PointerDown -> small move -> PointerCancel) must not freeze deck
+    final center = tester.getCenter(
+      find.byKey(ValueKey(p.join(camDir.path, 'IMG_rapid_4.png'))),
+    );
+    final g = await tester.startGesture(center);
+    await g.moveBy(const Offset(24, 0));
+    await tester.pump();
+    await g.cancel();
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 4'), findsOneWidget);
+
+    // Three rapid consecutive flings without waiting for exit animations to complete
+    await tester.fling(find.byKey(ValueKey(p.join(camDir.path, 'IMG_rapid_4.png'))), const Offset(180, 0), 900);
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(find.text('2 of 4'), findsOneWidget);
+
+    await tester.fling(find.byKey(ValueKey(p.join(camDir.path, 'IMG_rapid_3.png'))), const Offset(-180, 0), 900);
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(find.text('3 of 4'), findsOneWidget);
+
+    await tester.fling(find.byKey(ValueKey(p.join(camDir.path, 'IMG_rapid_2.png'))), const Offset(180, 0), 900);
+    await tester.pumpAndSettle();
+    expect(find.text('4 of 4'), findsOneWidget);
   });
 }

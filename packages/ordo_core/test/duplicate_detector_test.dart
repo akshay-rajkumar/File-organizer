@@ -100,5 +100,41 @@ void main() {
       expect(ops[1].action, OperationAction.moveDuplicate);
       expect(ops[1].destinationPath, '/sandbox/Duplicates/report_copy.pdf');
     });
+
+    test('sanitizes illegal FAT32/FUSE characters and enforces case-insensitive collisions when enabled', () async {
+      expect(
+        AiClassifier.sanitizeStorageFilename('my:bad*file?<name>|.\n .pdf '),
+        'my_bad_file__name__.pdf',
+      );
+      expect(
+        AiClassifier.sanitizeFilename(
+          'report:final*?  .pdf.',
+          originalName: 'doc.pdf',
+          originalExtension: 'pdf',
+        ),
+        'reportfinal.pdf',
+      );
+
+      final fs = InMemoryFileSystemAdapter();
+      fs.putFile('/sandbox/Documents/Report.pdf', utf8.encode('existing-v1'));
+      final incoming = fs.putFile('/sandbox/report.pdf', utf8.encode('new-v2'));
+
+      final detector = DuplicateDetector(fs, caseInsensitivePaths: true);
+      final ops = await detector.resolveBatch(
+        targetDir: '/sandbox',
+        candidates: [
+          CandidateMove(
+            entry: incoming,
+            targetCategory: 'Documents',
+            targetFilename: incoming.name,
+            action: OperationAction.move,
+            reason: 'ext',
+          ),
+        ],
+      );
+
+      expect(ops.single.action, OperationAction.move);
+      expect(ops.single.destinationPath, '/sandbox/Documents/report (1).pdf');
+    });
   });
 }

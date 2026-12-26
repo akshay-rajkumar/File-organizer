@@ -1,12 +1,12 @@
 # Ordo — Smart File Organizer & Storage Cleaner
 
-[![Release](https://img.shields.io/github/v/release/akshay-rajkumar/File-organizer?label=Android%20Release)](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.1)
+[![Release](https://img.shields.io/github/v/release/akshay-rajkumar/File-organizer?label=Android%20Release)](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.2)
 [![Platform](https://img.shields.io/badge/Platforms-Android%20%7C%20Linux%20Desktop%20%7C%20CLI-0A84FF)](https://github.com/akshay-rajkumar/File-organizer)
 [![Privacy Policy](https://img.shields.io/badge/Privacy-Local--First%20%7C%20Zero%20Telemetry-10B981)](https://akshay-rajkumar.github.io/File-organizer/privacy-policy.html)
 
 **Ordo** keeps your phone and computer tidy without risking your files. It sorts cluttered folders like `Downloads`, finds duplicate and junk clutter taking up space, and lets you swipe through photos to decide what stays—all locally on your device with full preview and undo safety.
 
-> **Download Android APK:** Prebuilt signed APKs (`Ordo-v1.1.1.apk` + SHA-256 checksum) are on [GitHub Releases](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.1).  
+> **Download Android APK:** Prebuilt signed APKs (`Ordo-v1.1.2.apk` + SHA-256 checksum) are on [GitHub Releases](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.2).  
 > **Privacy Policy:** [https://akshay-rajkumar.github.io/File-organizer/privacy-policy.html](https://akshay-rajkumar.github.io/File-organizer/privacy-policy.html)
 
 ---
@@ -142,10 +142,10 @@ Ordo uses a hexagonal (ports-and-adapters) architecture so pure-Dart business lo
 #### 1. Android App (`apps/mobile`)
 
 **Install Prebuilt APK:**  
-Download `Ordo-v1.1.1.apk` and `Ordo-v1.1.1.apk.sha256` from [GitHub Releases](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.1) and verify integrity before installing:
+Download `Ordo-v1.1.2.apk` and `Ordo-v1.1.2.apk.sha256` from [GitHub Releases](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.1.2) and verify integrity before installing:
 
 ```bash
-sha256sum -c Ordo-v1.1.1.apk.sha256
+sha256sum -c Ordo-v1.1.2.apk.sha256
 ```
 
 Expected signing certificate SHA-256 fingerprint:  

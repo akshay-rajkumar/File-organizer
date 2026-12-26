@@ -82,7 +82,7 @@ class RuleEngine {
       if (regex.hasMatch(entry.name)) {
         return ClassificationResult(
           category: rule.targetCategory,
-          targetFilename: entry.name,
+          targetFilename: AiClassifier.sanitizeStorageFilename(entry.name),
           reason: 'Matched keyword rule "${rule.pattern}"',
         );
       }
