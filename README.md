@@ -6,8 +6,8 @@
 
 A local-first, privacy-focused file organizer and storage cleaner built on a shared hexagonal Dart core (**`ordo_core`**) powering:
 
-* **Ordo Android (`apps/mobile`)** — Android app (`io.github.akshayrajkumar.ordo`, Android 8.0+ / API 26–36) featuring folder organization, a Play-Store-compliant Storage Cleaner, Undo History, optional BYOK AI sorting, and an iOS 27 Liquid Glass interface (`liquid_glass_widgets`).
-* **Ordo Desktop (`apps/desktop`)** — Flutter Linux Desktop GUI (`ordo_desktop`) with a native frosted sidebar, dry-run preview, batch undo history, and rules/AI settings.
+* **Ordo Android (`apps/mobile`)** — Android app (`io.github.akshayrajkumar.ordo`, Android 8.0+ / API 26–36) featuring folder organization, a Play-Store-compliant Storage Cleaner, Similar & Blurry Photo Finder, On-Device Media Compressor, Undo History, optional BYOK AI sorting, and an iOS 27 Liquid Glass interface (`liquid_glass_widgets`).
+* **Ordo Desktop (`apps/desktop`)** — Flutter Linux Desktop GUI (`ordo_desktop`) with a native frosted sidebar, dry-run preview, Linux Storage Cleaner (junk, obsolete installers, SHA-256 duplicates, large files, user caches & Trash), batch undo history, and rules/AI settings.
 * **Ordo CLI (`apps/cli`)** — Standalone Dart CLI (`ordo`) for rule-driven sorting, dry-run planning, and batch rollback.
 
 > **Downloads:** Prebuilt signed Android APKs (`Ordo-v1.0.0.apk` + SHA-256 checksum) are available on [GitHub Releases](https://github.com/akshay-rajkumar/File-organizer/releases/tag/v1.0.0).  
@@ -26,14 +26,21 @@ A local-first, privacy-focused file organizer and storage cleaner built on a sha
 * **Zero-Deletion Duplicate Routing (`DuplicateDetector`):** Groups by byte size first and computes SHA-256 only on colliding sizes, routing exact duplicates to `Duplicates/` and numbering distinct-content filename collisions as `name (1).ext`.
 * **Cold Archive & Full Undo (`HistoryStore`):** Optionally archives files older than `N` days into `Archive/YYYY-MM/` and logs every batch for one-click rollback and empty-directory cleanup.
 
-### 2. Android Storage Cleaner (`packages/ordo_core/lib/cleaner/`)
-* **Six Dedicated Scanners (Isolate-Backed):**
-  * **Junk & Temp:** `.tmp`, `.temp`, `.log`, `.bak`, `.old`, `.dmp`, `.crdownload`, `.part`, and thumbnail caches.
-  * **Obsolete APKs:** `.apk`, `.apks`, and `.xapk` installers across Downloads, Documents, and messenger folders.
+### 2. Cross-Platform Storage Cleaner & Media Utilities (`packages/ordo_core/lib/cleaner/`)
+* **Core Isolate-Backed Scanners:**
+  * **Junk & Temp:** `.tmp`, `.temp`, `.log`, `.bak`, `.old`, `.dmp`, `.crdownload`, `.part`, `.swp`, and thumbnail caches.
+  * **Obsolete APKs & Installers:** `.apk`/`.apks`/`.xapk` on Android; `.deb`, `.rpm`, `.AppImage`, `.flatpakref`, `.snap`, and `.run` on Linux Desktop.
   * **Empty Folders:** Deepest-first bottom-up detection (preserving standard top-level directories).
   * **Global SHA-256 Duplicates:** Two-stage hashing (partial 4 KB + full 64 KB streamed SHA-256), preserving the oldest copy by default.
-  * **Large Files:** Configurable size thresholds (`25 MB`, `50 MB`, `100 MB`, `250 MB`).
-  * **WhatsApp & Business Media:** Organized into Received/Sent Videos & Images, Documents, and Audio/Voice Notes.
+  * **Large Files:** Configurable size thresholds (`25 MB`, `50 MB`, `100 MB`, `250 MB`) with list & visual 3-column media grid toggle.
+  * **WhatsApp & App Media (Android) / Caches & Trash (Linux):** Detects media buckets across WhatsApp, WhatsApp Business, Telegram, Instagram, Snapchat, and Downloads Media on Android; safely inspects `~/.local/share/Trash/files` and `~/.cache/thumbnails` on Linux.
+* **Visual Cleanup & Photo Intelligence (Android):**
+  * **Smart Screenshots:** Age-grouped visual 3-column grid (`Last 7 Days`, `7–30 Days`, `30–90 Days`, `> 90 Days`).
+  * **Redundant Archives:** Flags `.zip`, `.tar.*`, `.rar`, and `.7z` archives whose extracted sibling folder already exists (`Exact` vs `Partial` confidence), leaving extracted folders untouched.
+  * **Visual Folder Space Analyzer:** Proportional folder usage drilldown and a **Recent (7d)** heavy-files view.
+  * **Similar & Blurry Photo Finder:** Native `dHash64` + Union-Find burst clustering with weighted `★ Best` shot protection (`Sharpness`, `Resolution`, `Size`), plus instant `Strict | Balanced | Sensitive` Laplacian blur filtering (excluding screenshots & flat UI graphics).
+  * **On-Device Image & Video Compressor:** EXIF-safe image compression (`Keep Format | WebP | JPEG`, `Archival | Balanced | Max Savings`) and hardware-accelerated H.264 video compression via Jetpack Media3 `Transformer` (`1.9.2`), defaulting to safe atomic **`Save as Copy`** (or verified atomic **`Replace Original`**) with live cancelable progress.
+  * **Unified Media Lightbox & File Details:** Pinch-to-zoom image preview, inline `PlatformView` video player (`video_player`), `Compress`, secure `FileProvider` **Open With**, full `FileStat` + on-demand SHA-256 inspection, and safe single-file deletion.
 * **Explicit Confirmation Only:** Every cleaner operation shows a read-only preview first and requires an explicit confirmation dialog clearly warning that permanent deletions cannot be undone.
 
 ---
@@ -48,7 +55,8 @@ A local-first, privacy-focused file organizer and storage cleaner built on a sha
 | **Cloud Privacy Default** | `sendFileSnippetsToCloud` defaults to `false`—only filenames, extensions, and sizes are transmitted unless snippet sharing is explicitly opted in. |
 | **Zero Cloud Backup / Leakage** | `android:allowBackup="false"`, plus `backup_rules.xml` and `data_extraction_rules.xml` excluding app files, shared prefs, databases, and external storage from backup and transfer. |
 | **Zero Forbidden APIs** | No `QUERY_ALL_PACKAGES`, `PACKAGE_USAGE_STATS`, `CLEAR_APP_CACHE`, `DELETE_CACHE_FILES`, `AccessibilityService`, analytics SDKs, or ad frameworks. |
-| **Release Binary Hardening** | R8 shrinking/obfuscation, Dart `--obfuscate --split-debug-info`, `extractNativeLibs="false"`, and verified 16 KB ELF/`zipalign` alignment (`minSdk 26`, `targetSdk 36`). |
+| **Atomic Media Compression** | Image & video compression writes to hidden `.ordo_tmp_*` files first, verifies strictly smaller output, and uses atomic backup-swap on `Replace Original` (`Media3 Transformer` + `ExifInterface`, zero FFmpeg `.so` bloat). |
+| **Release Binary Hardening** | R8 shrinking/obfuscation, Dart `--obfuscate --split-debug-info`, `extractNativeLibs="false"`, non-exported `FileProvider`, and verified 16 KB ELF/`zipalign` alignment (`minSdk 26`, `targetSdk 36`). |
 
 ---
 
@@ -57,9 +65,9 @@ A local-first, privacy-focused file organizer and storage cleaner built on a sha
 ```text
 .
 ├── packages/
-│   ├── ordo_core/                  # Pure Dart engine, cleaner scanners, models & ports (zero UI/OS imports)
-│   ├── ordo_android/               # Android direct FS adapter, Kotlin permission/MediaStore bridge & KeyStore secret store
-│   └── ordo_linux/                 # Linux POSIX FS, XDG paths, notify-send & pdftotext adapters
+│   ├── ordo_core/                  # Pure Dart engine, cleaner & photo-quality analyzers, models & ports
+│   ├── ordo_android/               # Android direct FS adapter, Kotlin MediaStore/FileProvider/Media3 bridge & KeyStore secret store
+│   └── ordo_linux/                 # Linux POSIX FS, XDG paths, storage stats, notify-send & pdftotext adapters
 ├── apps/
 │   ├── mobile/                     # Ordo Android app (Flutter, Material/Cupertino + Liquid Glass UI)
 │   ├── desktop/                    # Ordo Linux Desktop GUI (Flutter)
@@ -69,6 +77,8 @@ A local-first, privacy-focused file organizer and storage cleaner built on a sha
 ├── docs/
 │   ├── index.html                  # GitHub Pages landing page
 │   └── privacy-policy.html         # Hosted HTTPS privacy policy
+├── packaging/
+│   └── ordo.desktop                # Linux Desktop entry file
 └── scripts/
     ├── build_linux_desktop.sh      # Linux desktop bundle builder
     └── verify_cli_sandbox.sh       # End-to-end sandbox verification inside /tmp/ordo_sandbox

@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:ordo_android/ordo_android.dart';
 import 'package:ordo_core/ordo_core.dart';
 
 const int _kMinSelectableLargeThresholdBytes = 25 * 1024 * 1024;
 const int kDefaultLargeFileThresholdBytes = 50 * 1024 * 1024;
+const int kCompressibleVideoMinBytes = 15 * 1024 * 1024;
+const int kCompressiblePhotoMinBytes = 2 * 1024 * 1024;
 
 const List<int> kLargeFileThresholdOptionsBytes = [
   25 * 1024 * 1024,
@@ -31,10 +35,29 @@ class CleanerController extends ChangeNotifier {
       void Function(String phase, int scannedCount) onProgress,
       bool Function() isCancelled,
     )? customSpaceAnalyzer,
+    Future<PhotoQualityScanResult> Function(
+      String rootPath,
+      void Function(String phase, int analyzed, int total) onProgress,
+      bool Function() isCancelled,
+    )? customPhotoQualityAnalyzer,
+    Future<CompressionResult> Function(
+      String sourcePath,
+      CompressionPreset preset,
+      CompressionOutputFormat outputFormat,
+      CompressionSaveMode saveMode,
+    )? customImageCompressor,
+    Future<CompressionResult> Function(
+      String sourcePath,
+      CompressionPreset preset,
+      CompressionSaveMode saveMode,
+    )? customVideoCompressor,
   })  : _bridge = storageBridge ?? AndroidStorageBridge(),
         _scanRunner = customScanner,
         _deleteRunner = customExecutor,
-        _spaceRunner = customSpaceAnalyzer;
+        _spaceRunner = customSpaceAnalyzer,
+        _photoAnalyzerRunner = customPhotoQualityAnalyzer,
+        _imageCompressorRunner = customImageCompressor,
+        _videoCompressorRunner = customVideoCompressor;
 
   final AndroidStorageBridge _bridge;
   final String Function() storageRootProvider;
@@ -50,10 +73,30 @@ class CleanerController extends ChangeNotifier {
     void Function(String phase, int scannedCount) onProgress,
     bool Function() isCancelled,
   )? _spaceRunner;
+  final Future<PhotoQualityScanResult> Function(
+    String rootPath,
+    void Function(String phase, int analyzed, int total) onProgress,
+    bool Function() isCancelled,
+  )? _photoAnalyzerRunner;
+  final Future<CompressionResult> Function(
+    String sourcePath,
+    CompressionPreset preset,
+    CompressionOutputFormat outputFormat,
+    CompressionSaveMode saveMode,
+  )? _imageCompressorRunner;
+  final Future<CompressionResult> Function(
+    String sourcePath,
+    CompressionPreset preset,
+    CompressionSaveMode saveMode,
+  )? _videoCompressorRunner;
 
   StorageVolumeStats? _volumeStats;
   CleanScanResult? _rawScanResult;
   FolderSpaceScanResult? _folderSpaceResult;
+  PhotoQualityScanResult? _rawPhotoQualityResult;
+  List<CleanableItem>? _compressibleVideos;
+  List<CleanableItem>? _compressiblePhotos;
+  BlurSensitivity _blurSensitivity = BlurSensitivity.balanced;
   int _largeFileThresholdBytes = kDefaultLargeFileThresholdBytes;
 
   final Set<String> _selectedPaths = <String>{};
@@ -61,13 +104,21 @@ class CleanerController extends ChangeNotifier {
 
   bool _isScanning = false;
   bool _isAnalyzingSpace = false;
+  bool _isAnalyzingPhotos = false;
+  bool _isLoadingCompressible = false;
+  bool _isCompressing = false;
   bool _isDeleting = false;
   bool _cancelRequested = false;
   bool _spaceCancelRequested = false;
+  bool _photoCancelRequested = false;
+  bool _compressionCancelRequested = false;
   String _scanPhase = '';
   String _spaceScanPhase = '';
+  String _photoScanPhase = '';
   int _filesScanned = 0;
   int _spaceScannedFiles = 0;
+  int _photoAnalyzedCount = 0;
+  int _photoTotalCount = 0;
   int _deleteProcessedCount = 0;
   int _deleteTotalCount = 0;
   int _deleteReclaimedBytesSoFar = 0;
@@ -79,6 +130,39 @@ class CleanerController extends ChangeNotifier {
 
   StorageVolumeStats? get volumeStats => _volumeStats;
   FolderSpaceScanResult? get folderSpaceResult => _folderSpaceResult;
+  BlurSensitivity get blurSensitivity => _blurSensitivity;
+  bool get isAnalyzingPhotos => _isAnalyzingPhotos;
+  String get photoScanPhase => _photoScanPhase;
+  int get photoAnalyzedCount => _photoAnalyzedCount;
+  int get photoTotalCount => _photoTotalCount;
+  bool get isLoadingCompressible => _isLoadingCompressible;
+  bool get isCompressing => _isCompressing;
+  List<CleanableItem> get compressibleVideos =>
+      _compressibleVideos ?? const [];
+  List<CleanableItem> get compressiblePhotos =>
+      _compressiblePhotos ?? const [];
+
+  PhotoQualityScanResult? get photoQualityResult {
+    final raw = _rawPhotoQualityResult;
+    if (raw == null) return null;
+    if (raw.allFingerprints.isEmpty) return raw;
+    final filteredBlurry = BlurryPhotoFilter(
+      blurThreshold: _blurSensitivity.threshold,
+    ).filter(raw.allFingerprints);
+    final blurryBytes = filteredBlurry.fold<int>(
+      0,
+      (sum, item) => sum + item.sizeBytes,
+    );
+    return PhotoQualityScanResult(
+      similarGroups: raw.similarGroups,
+      blurryPhotos: filteredBlurry,
+      totalAnalyzedCount: raw.totalAnalyzedCount,
+      scanDuration: raw.scanDuration,
+      totalSimilarReclaimableBytes: raw.totalSimilarReclaimableBytes,
+      totalBlurryBytes: blurryBytes,
+      allFingerprints: raw.allFingerprints,
+    );
+  }
   int get largeFileThresholdBytes => _largeFileThresholdBytes;
   bool get isScanning => _isScanning;
   bool get isAnalyzingSpace => _isAnalyzingSpace;
@@ -628,6 +712,18 @@ class CleanerController extends ChangeNotifier {
       appMediaScan: raw.appMediaScan?.removeDeletedPaths(deleted),
     );
     _folderSpaceResult = _folderSpaceResult?.removeDeletedPaths(deleted);
+    _rawPhotoQualityResult =
+        _rawPhotoQualityResult?.removeDeletedPaths(deleted);
+    if (_compressibleVideos != null) {
+      _compressibleVideos = _compressibleVideos!
+          .where((e) => !deleted.contains(e.path))
+          .toList(growable: false);
+    }
+    if (_compressiblePhotos != null) {
+      _compressiblePhotos = _compressiblePhotos!
+          .where((e) => !deleted.contains(e.path))
+          .toList(growable: false);
+    }
     _bridge.evictVideoThumbnailCache(deleted);
   }
 
@@ -713,6 +809,261 @@ class CleanerController extends ChangeNotifier {
     _spaceCancelPort?.send(true);
     _spaceScanPhase = 'Cancelling...';
     notifyListeners();
+  }
+
+  // ---- Similar & Blurry Photo Quality Finder ----
+
+  void setBlurSensitivity(BlurSensitivity sensitivity) {
+    if (_blurSensitivity == sensitivity) return;
+    _blurSensitivity = sensitivity;
+    notifyListeners();
+  }
+
+  void selectAllSimilarNonBest() {
+    final result = photoQualityResult;
+    if (result == null) return;
+    for (final group in result.similarGroups) {
+      _selectedPaths.remove(group.bestShot.path);
+      for (final photo in group.nonBestPhotos) {
+        _selectedPaths.add(photo.path);
+      }
+    }
+    _lastNotice = null;
+    notifyListeners();
+  }
+
+  void keepBestForCluster(SimilarPhotoGroup group) {
+    _selectedPaths.remove(group.bestShot.path);
+    for (final photo in group.nonBestPhotos) {
+      _selectedPaths.add(photo.path);
+    }
+    _lastNotice = null;
+    notifyListeners();
+  }
+
+  Future<void> scanPhotoQuality({bool forceRefresh = false}) async {
+    if (_isAnalyzingPhotos) return;
+    if (!forceRefresh && _rawPhotoQualityResult != null) return;
+
+    _isAnalyzingPhotos = true;
+    _photoCancelRequested = false;
+    _photoScanPhase = 'Finding photos...';
+    _photoAnalyzedCount = 0;
+    _photoTotalCount = 0;
+    _errorMessage = null;
+    notifyListeners();
+
+    final rootPath = storageRootProvider();
+    final sw = Stopwatch()..start();
+
+    try {
+      if (_photoAnalyzerRunner != null) {
+        final result = await _photoAnalyzerRunner(
+          rootPath,
+          (phase, analyzed, total) {
+            _photoScanPhase = phase;
+            _photoAnalyzedCount = analyzed;
+            _photoTotalCount = total;
+            notifyListeners();
+          },
+          () => _photoCancelRequested,
+        );
+        if (!_photoCancelRequested) {
+          _rawPhotoQualityResult = result;
+        }
+        return;
+      }
+
+      final paths = await _collectPhotoPathsInIsolate(rootPath);
+      if (_photoCancelRequested) return;
+
+      _photoTotalCount = paths.length;
+      _photoScanPhase = paths.isEmpty
+          ? 'No photos found'
+          : 'Analyzing ${paths.length} photos...';
+      notifyListeners();
+
+      final fingerprints = <PhotoFingerprint>[];
+      const batchSize = 40;
+      for (var i = 0; i < paths.length; i += batchSize) {
+        if (_photoCancelRequested) return;
+        final end = (i + batchSize) > paths.length ? paths.length : i + batchSize;
+        final batch = paths.sublist(i, end);
+        final decoded = await _bridge.analyzePhotosBatch(batch);
+        fingerprints.addAll(decoded);
+        _photoAnalyzedCount = end;
+        notifyListeners();
+      }
+      if (_photoCancelRequested) return;
+
+      _photoScanPhase = 'Clustering similar shots...';
+      notifyListeners();
+
+      final elapsed = sw.elapsed;
+      final analyzed = await _analyzePhotosInIsolate(fingerprints, elapsed);
+      if (!_photoCancelRequested) {
+        _rawPhotoQualityResult = analyzed;
+      }
+    } catch (e) {
+      if (!_photoCancelRequested) {
+        _errorMessage = 'Photo analysis failed: $e';
+      }
+    } finally {
+      _isAnalyzingPhotos = false;
+      _photoScanPhase = '';
+      notifyListeners();
+    }
+  }
+
+  void cancelPhotoQualityScan() {
+    if (!_isAnalyzingPhotos) return;
+    _photoCancelRequested = true;
+    _photoScanPhase = 'Cancelling...';
+    notifyListeners();
+  }
+
+  // ---- On-Device Image & Video Compression ----
+
+  Future<void> loadCompressibleMediaCandidates({bool forceRefresh = false}) async {
+    if (_isLoadingCompressible) return;
+    if (!forceRefresh &&
+        _compressibleVideos != null &&
+        _compressiblePhotos != null) {
+      return;
+    }
+
+    _isLoadingCompressible = true;
+    notifyListeners();
+
+    final rootPath = storageRootProvider();
+    try {
+      final collected = await _collectCompressibleInIsolate(rootPath);
+      _compressibleVideos = collected.videos;
+      _compressiblePhotos = collected.photos;
+    } catch (e) {
+      _errorMessage = 'Could not scan media files: $e';
+    } finally {
+      _isLoadingCompressible = false;
+      notifyListeners();
+    }
+  }
+
+  Future<CompressionBatchReport> compressMediaBatch({
+    required List<CleanableItem> items,
+    required CompressionPreset preset,
+    CompressionOutputFormat imageFormat = CompressionOutputFormat.keepOriginal,
+    CompressionSaveMode saveMode = CompressionSaveMode.saveCopy,
+    void Function(
+      int completedCount,
+      int totalCount,
+      int currentItemPercent,
+      String currentFileName,
+    )? onProgress,
+  }) async {
+    if (_isCompressing || items.isEmpty) {
+      return const CompressionBatchReport([]);
+    }
+
+    _isCompressing = true;
+    _compressionCancelRequested = false;
+    notifyListeners();
+
+    final results = <CompressionResult>[];
+    String? activeVideoPath;
+    var completed = 0;
+
+    StreamSubscription<VideoCompressionProgress>? progressSub;
+    try {
+      final hasVideo = items.any((e) => AppMediaScanner.isVideoPath(e.path));
+      if (_videoCompressorRunner == null && hasVideo) {
+        progressSub = _bridge.videoCompressionProgressStream.listen(
+          (event) {
+            final currentPath = activeVideoPath;
+            if (currentPath != null && event.sourcePath == currentPath) {
+              onProgress?.call(
+                completed,
+                items.length,
+                event.progressPercent.clamp(0, 100),
+                p.basename(currentPath),
+              );
+            }
+          },
+          onError: (_) {},
+        );
+      }
+
+      for (final item in items) {
+        if (_compressionCancelRequested) break;
+        final isVideo = AppMediaScanner.isVideoPath(item.path);
+        activeVideoPath = isVideo ? item.path : null;
+        onProgress?.call(completed, items.length, 0, item.name);
+
+        CompressionResult res;
+        if (isVideo) {
+          res = _videoCompressorRunner != null
+              ? await _videoCompressorRunner(item.path, preset, saveMode)
+              : await _bridge.compressVideo(
+                  sourcePath: item.path,
+                  preset: preset,
+                  saveMode: saveMode,
+                );
+        } else {
+          res = _imageCompressorRunner != null
+              ? await _imageCompressorRunner(
+                  item.path,
+                  preset,
+                  imageFormat,
+                  saveMode,
+                )
+              : await _bridge.compressImage(
+                  sourcePath: item.path,
+                  preset: preset,
+                  outputFormat: imageFormat,
+                  saveMode: saveMode,
+                );
+        }
+
+        results.add(res);
+        completed++;
+        activeVideoPath = null;
+        onProgress?.call(completed, items.length, 100, item.name);
+      }
+
+      // Sync cached lists cleanly when originals were replaced or resized.
+      final replacedOriginalPaths = <String>{
+        for (final r in results)
+          if (r.succeeded && saveMode == CompressionSaveMode.replaceOriginal)
+            r.sourcePath,
+      };
+      if (replacedOriginalPaths.isNotEmpty) {
+        _bridge.evictVideoThumbnailCache(replacedOriginalPaths);
+        // Refresh compressible sizes/entries in background on next open.
+        _compressibleVideos = null;
+        _compressiblePhotos = null;
+      } else if (results.any((r) => r.succeeded)) {
+        _compressibleVideos = null;
+        _compressiblePhotos = null;
+      }
+      await refreshStorageStats();
+      return CompressionBatchReport(results);
+    } finally {
+      try {
+        await progressSub?.cancel();
+      } catch (_) {
+        // Ignore platform EventChannel cancel errors in headless tests.
+      }
+      _isCompressing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> cancelCompression() async {
+    _compressionCancelRequested = true;
+    try {
+      await _bridge.cancelVideoCompression();
+    } catch (_) {
+      // Ignore if running in mock/image pass.
+    }
   }
 
   Future<FolderSpaceScanResult> _runSpaceAnalysisInIsolate(
@@ -987,3 +1338,122 @@ Future<void> _cleanerDeleteIsolateMain(_DeleteIsolateRequest request) async {
     request.replyPort.send({'type': 'error', 'error': e.toString()});
   }
 }
+
+class _CollectedMediaPair {
+  const _CollectedMediaPair({
+    required this.videos,
+    required this.photos,
+  });
+
+  final List<CleanableItem> videos;
+  final List<CleanableItem> photos;
+}
+
+_CollectedMediaPair _collectCompressibleCandidatesSync(String rootPath) {
+  final seen = <String>{};
+  final videos = <CleanableItem>[];
+  final photos = <CleanableItem>[];
+  final guard = const CleanerGuard();
+
+  void scanDir(Directory dir, int depth) {
+    if (depth > 6 || CleanerGuard.isProtectedPath(dir.path)) return;
+    if (!dir.existsSync()) return;
+    List<FileSystemEntity> entries;
+    try {
+      entries = dir.listSync(followLinks: false);
+    } on FileSystemException {
+      return;
+    }
+
+    for (final entity in entries) {
+      if (CleanerGuard.isProtectedPath(entity.path)) continue;
+      final name = p.basename(entity.path);
+      if (name.startsWith('.') || name.startsWith('.trashed-')) continue;
+
+      FileStat stat;
+      try {
+        stat = entity.statSync();
+      } on FileSystemException {
+        continue;
+      }
+
+      if (stat.type == FileSystemEntityType.link) continue;
+      if (stat.type == FileSystemEntityType.directory) {
+        scanDir(Directory(entity.path), depth + 1);
+        continue;
+      }
+      if (stat.type != FileSystemEntityType.file) continue;
+      if (guard.isTooRecent(stat.modified.toUtc())) continue;
+
+      final isVideo = AppMediaScanner.isVideoPath(entity.path);
+      final isPhoto = AppMediaScanner.isImagePath(entity.path);
+      if (!isVideo && !isPhoto) continue;
+      if (isVideo && stat.size < kCompressibleVideoMinBytes) continue;
+      if (isPhoto && stat.size < kCompressiblePhotoMinBytes) continue;
+
+      String canon;
+      try {
+        canon = File(entity.path).resolveSymbolicLinksSync();
+      } on FileSystemException {
+        canon = p.posix.normalize(entity.path.replaceAll('\\', '/'));
+      }
+      if (!seen.add(canon)) continue;
+
+      final item = CleanableItem(
+        path: entity.path,
+        name: name,
+        sizeBytes: stat.size,
+        modifiedAt: stat.modified.toUtc(),
+        category: CleanCategory.largeFiles,
+        reason: isVideo ? 'Heavy video' : 'Heavy photo',
+      );
+      if (isVideo) {
+        videos.add(item);
+      } else {
+        photos.add(item);
+      }
+    }
+  }
+
+  for (final sub in const [
+    'DCIM',
+    'Movies',
+    'Pictures',
+    'Download',
+    'Downloads',
+    'WhatsApp',
+    'Telegram',
+  ]) {
+    scanDir(Directory(p.join(rootPath, sub)), 0);
+  }
+  final waMedia = Directory(
+    p.joinAll([rootPath, 'Android', 'media', 'com.whatsapp', 'WhatsApp', 'Media']),
+  );
+  if (waMedia.existsSync()) {
+    scanDir(waMedia, 0);
+  }
+
+  videos.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+  photos.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+  return _CollectedMediaPair(
+    videos: List<CleanableItem>.unmodifiable(videos),
+    photos: List<CleanableItem>.unmodifiable(photos),
+  );
+}
+
+Future<List<String>> _collectPhotoPathsInIsolate(String rootPath) =>
+    Isolate.run(() => PhotoCandidateCollector().collectPathsSync(rootPath));
+
+Future<PhotoQualityScanResult> _analyzePhotosInIsolate(
+  List<PhotoFingerprint> fingerprints,
+  Duration scanDuration,
+) =>
+    Isolate.run(
+      () => const PhotoQualityAnalyzer().analyze(
+        fingerprints,
+        scanDuration: scanDuration,
+      ),
+    );
+
+Future<_CollectedMediaPair> _collectCompressibleInIsolate(String rootPath) =>
+    Isolate.run(() => _collectCompressibleCandidatesSync(rootPath));

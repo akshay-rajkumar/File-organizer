@@ -214,6 +214,18 @@ class _UnifiedMediaPreviewLightboxState
     );
   }
 
+  Future<void> _handleCompress(CleanableItem item) async {
+    await _disposeVideoController();
+    if (mounted) setState(() {});
+    if (!mounted) return;
+    await showCompressionOptionsSheet(
+      context: context,
+      controller: widget.controller,
+      cleaner: widget.cleaner,
+      items: [item],
+    );
+  }
+
   void _handleDetails(CleanableItem item) {
     HapticFeedback.selectionClick();
     _showFileDetailsSheet(
@@ -438,6 +450,7 @@ class _UnifiedMediaPreviewLightboxState
                       accentBlue: c.accentBlue,
                       destructiveRed: const Color(0xFFFF453A),
                       onToggleSelect: () => _toggleSelect(current),
+                      onCompress: () => _handleCompress(current),
                       onOpenWith: () => _handleOpenWith(current),
                       onDetails: () => _handleDetails(current),
                       onDelete: () => _handleDelete(current),
@@ -876,6 +889,7 @@ class _LightboxFloatingDock extends StatelessWidget {
     required this.accentBlue,
     required this.destructiveRed,
     required this.onToggleSelect,
+    required this.onCompress,
     required this.onOpenWith,
     required this.onDetails,
     required this.onDelete,
@@ -886,6 +900,7 @@ class _LightboxFloatingDock extends StatelessWidget {
   final Color accentBlue;
   final Color destructiveRed;
   final VoidCallback onToggleSelect;
+  final VoidCallback onCompress;
   final VoidCallback onOpenWith;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
@@ -893,7 +908,7 @@ class _LightboxFloatingDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final body = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       decoration: BoxDecoration(
         color: reduceTransparency
             ? const Color(0xFF22242A)
@@ -913,6 +928,12 @@ class _LightboxFloatingDock extends StatelessWidget {
             label: selected ? 'Selected' : 'Select',
             color: selected ? accentBlue : Colors.white,
             onTap: onToggleSelect,
+          ),
+          _DockActionButton(
+            icon: CupertinoIcons.arrow_down_right_arrow_up_left,
+            label: 'Compress',
+            color: Colors.white,
+            onTap: onCompress,
           ),
           _DockActionButton(
             icon: CupertinoIcons.arrow_up_right_square,
@@ -971,18 +992,20 @@ class _DockActionButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 19, color: color),
+              Icon(icon, size: 18, color: color),
               const SizedBox(height: 4),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                  decoration: TextDecoration.none,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                    decoration: TextDecoration.none,
+                  ),
                 ),
               ),
             ],

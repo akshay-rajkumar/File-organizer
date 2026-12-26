@@ -21,6 +21,8 @@ part 'clean_tab.dart';
 part 'file_details_sheet.dart';
 part 'folder_space_analyzer_page.dart';
 part 'ios_progress_hud.dart';
+part 'media_compressor_sheet.dart';
+part 'photo_quality_sheet.dart';
 part 'redundant_archive_sheet.dart';
 part 'screenshot_cleaner_sheet.dart';
 part 'unified_media_grid.dart';

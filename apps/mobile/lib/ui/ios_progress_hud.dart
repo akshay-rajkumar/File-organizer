@@ -17,6 +17,8 @@ class IosHudProgressController extends ChangeNotifier {
   late String _title = _initialTitle;
   int _processed = 0;
   late int _total = _initialTotal;
+  String? _detailLabel;
+  double? _explicitProgress;
   String? _terminalSubtitle;
 
   IosHudStatus get status => _status;
@@ -26,11 +28,17 @@ class IosHudProgressController extends ChangeNotifier {
   String? get terminalSubtitle => _terminalSubtitle;
 
   double? get progressValue {
+    if (_explicitProgress != null) {
+      return _explicitProgress!.clamp(0.0, 1.0);
+    }
     if (_total <= 0) return null;
     return (_processed / _total).clamp(0.0, 1.0);
   }
 
   String get activeCounterLabel {
+    if (_detailLabel != null && _detailLabel!.isNotEmpty) {
+      return _detailLabel!;
+    }
     if (_total <= 0) return 'Working...';
     return '$_processed of $_total item${_total == 1 ? '' : 's'}';
   }
@@ -38,7 +46,20 @@ class IosHudProgressController extends ChangeNotifier {
   void updateProgress(int processedCount, int totalCount, {String? title}) {
     _processed = processedCount;
     _total = totalCount;
+    _explicitProgress = null;
+    _detailLabel = null;
     if (title != null) _title = title;
+    notifyListeners();
+  }
+
+  void updateDetailedProgress({
+    double? progress,
+    String? title,
+    String? detail,
+  }) {
+    if (progress != null) _explicitProgress = progress;
+    if (title != null) _title = title;
+    if (detail != null) _detailLabel = detail;
     notifyListeners();
   }
 
@@ -70,6 +91,7 @@ Future<T> showIosOperationHud<T>({
   required Color accentColor,
   required Future<T> Function(IosHudProgressController hud) task,
   required void Function(T result, IosHudProgressController hud) onResult,
+  VoidCallback? onCancel,
 }) async {
   final hudController = IosHudProgressController(
     title: activeTitle,
@@ -88,6 +110,7 @@ Future<T> showIosOperationHud<T>({
       hudController: hudController,
       task: task,
       onResult: onResult,
+      onCancel: onCancel,
     ),
   );
 
@@ -104,12 +127,14 @@ class _IosGlassProgressHudOverlay<T> extends StatefulWidget {
     required this.hudController,
     required this.task,
     required this.onResult,
+    this.onCancel,
   });
 
   final MobileController appController;
   final IosHudProgressController hudController;
   final Future<T> Function(IosHudProgressController hud) task;
   final void Function(T result, IosHudProgressController hud) onResult;
+  final VoidCallback? onCancel;
 
   @override
   State<_IosGlassProgressHudOverlay<T>> createState() =>
@@ -126,6 +151,7 @@ class _IosGlassProgressHudOverlayState<T>
   );
 
   bool _exiting = false;
+  bool _cancelling = false;
   T? _taskResult;
 
   @override
@@ -288,6 +314,39 @@ class _IosGlassProgressHudOverlayState<T>
                     accentColor: hud.accentColor,
                     trackColor: c.hairlineDivider,
                   ),
+                  if (widget.onCancel != null) ...[
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: _cancelling
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _cancelling = true);
+                              widget.hudController.updateDetailedProgress(
+                                detail: 'Cancelling...',
+                              );
+                              widget.onCancel!();
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        decoration: ShapeDecoration(
+                          color: c.inputFill,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Text(
+                          _cancelling ? 'Cancelling...' : 'Cancel',
+                          style: _IosTypography.button(
+                            isDark,
+                            fontSize: 12.5,
+                            color: c.secondaryText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
                 if (isPartialError) ...[
                   const SizedBox(height: 14),

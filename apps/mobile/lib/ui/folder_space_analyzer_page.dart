@@ -705,6 +705,20 @@ class _FolderSpaceAnalyzerPageState extends State<_FolderSpaceAnalyzerPage> {
                             cleaner: widget.cleaner,
                             path: file.path,
                           ),
+                          onCompress: (AppMediaScanner.isImagePath(file.path) ||
+                                  AppMediaScanner.isVideoPath(file.path))
+                              ? () => showCompressionOptionsSheet(
+                                    context: context,
+                                    controller: widget.controller,
+                                    cleaner: widget.cleaner,
+                                    items: [file],
+                                    onCompressed: () => unawaited(
+                                      widget.cleaner.analyzeFolderSpace(
+                                        forceRefresh: true,
+                                      ),
+                                    ),
+                                  )
+                              : null,
                           onDetails: () => _openSpaceDetails(file),
                           onDelete: () => _deleteSingleSpaceFile(file),
                         ),
@@ -825,6 +839,20 @@ class _FolderSpaceAnalyzerPageState extends State<_FolderSpaceAnalyzerPage> {
                           cleaner: widget.cleaner,
                           path: file.path,
                         ),
+                        onCompress: (AppMediaScanner.isImagePath(file.path) ||
+                                AppMediaScanner.isVideoPath(file.path))
+                            ? () => showCompressionOptionsSheet(
+                                  context: context,
+                                  controller: widget.controller,
+                                  cleaner: widget.cleaner,
+                                  items: [file],
+                                  onCompressed: () => unawaited(
+                                    widget.cleaner.analyzeFolderSpace(
+                                      forceRefresh: true,
+                                    ),
+                                  ),
+                                )
+                            : null,
                         onDetails: () => _openSpaceDetails(file),
                         onDelete: () => _deleteSingleSpaceFile(file),
                       ),
@@ -1045,6 +1073,7 @@ class _SpaceFileRow extends StatelessWidget {
     required this.onOpenWith,
     required this.onDetails,
     required this.onDelete,
+    this.onCompress,
     this.onPreview,
     this.subtitleOverride,
   });
@@ -1056,6 +1085,7 @@ class _SpaceFileRow extends StatelessWidget {
   final CleanerController cleaner;
   final VoidCallback onToggle;
   final VoidCallback? onPreview;
+  final VoidCallback? onCompress;
   final VoidCallback onOpenWith;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
@@ -1128,6 +1158,7 @@ class _SpaceFileRow extends StatelessWidget {
                 isDark: isDark,
                 reduceTransparency: reduceTransparency,
                 onOpenWith: onOpenWith,
+                onCompress: onCompress,
                 onDetails: onDetails,
                 onDelete: onDelete,
               ),

@@ -440,6 +440,56 @@ class _FileDetailsSheetBodyState extends State<_FileDetailsSheetBody> {
             const SizedBox(height: 14),
 
             // Bottom Action Row
+            if ((AppMediaScanner.isImagePath(op.sourcePath) ||
+                    AppMediaScanner.isVideoPath(op.sourcePath)) &&
+                stat != null) ...[
+              GlassButton.custom(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  showCompressionOptionsSheet(
+                    context: context,
+                    controller: ctrl,
+                    cleaner: ctrl.cleaner,
+                    items: [
+                      CleanableItem(
+                        path: op.sourcePath,
+                        name: fileName,
+                        sizeBytes: stat.size,
+                        modifiedAt: stat.modified.toUtc(),
+                        category: CleanCategory.largeFiles,
+                        reason: op.reason,
+                      ),
+                    ],
+                    onCompressed: () => unawaited(_loadFileStat()),
+                  );
+                },
+                height: 48,
+                useOwnLayer: false,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                color: c.accentBlue.withValues(alpha: 0.14),
+                shape: const LiquidRoundedSuperellipse(borderRadius: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      CupertinoIcons.arrow_down_right_arrow_up_left,
+                      size: 16,
+                      color: c.accentBlue,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Compress Media',
+                      style: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: c.accentBlue,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             Row(
               children: [
                 Expanded(

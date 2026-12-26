@@ -320,6 +320,59 @@ class _IosCleanTab extends StatelessWidget {
                               );
                             },
                           ),
+                          Builder(
+                            builder: (_) {
+                              final pq = cleaner.photoQualityResult;
+                              return GlassListTile(
+                                leading: const _CategoryBadgeIcon(
+                                  icon: CupertinoIcons.photo_fill_on_rectangle_fill,
+                                  color: Color(0xFF5856D6),
+                                ),
+                                title: Text(
+                                  'Similar & Blurry Photos',
+                                  style: _IosTypography.body(isDark),
+                                ),
+                                subtitle: Text(
+                                  pq == null
+                                      ? 'Find burst duplicates & blurry camera shots'
+                                      : '${pq.similarGroups.length} similar group(s) · ${pq.blurryPhotos.length} blurry · ${CleanerController.formatBytes(pq.totalSimilarReclaimableBytes + pq.totalBlurryBytes)} reclaimable',
+                                  style: _IosTypography.secondary(isDark),
+                                ),
+                                trailing: Icon(
+                                  CupertinoIcons.chevron_right,
+                                  size: 16,
+                                  color: c.tertiaryText,
+                                ),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  _openPhotoQualitySheet(context);
+                                },
+                              );
+                            },
+                          ),
+                          GlassListTile(
+                            leading: _CategoryBadgeIcon(
+                              icon: CupertinoIcons.arrow_down_right_arrow_up_left,
+                              color: c.accentBlue,
+                            ),
+                            title: Text(
+                              'Compress Media',
+                              style: _IosTypography.body(isDark),
+                            ),
+                            subtitle: Text(
+                              'Shrink heavy photos & videos locally without deleting',
+                              style: _IosTypography.secondary(isDark),
+                            ),
+                            trailing: Icon(
+                              CupertinoIcons.chevron_right,
+                              size: 16,
+                              color: c.tertiaryText,
+                            ),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              _openMediaCompressorSheet(context);
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -510,6 +563,56 @@ class _IosCleanTab extends StatelessWidget {
         child: DefaultTextStyle(
           style: _IosTypography.base(isDark),
           child: _RedundantArchiveSheet(
+            controller: controller,
+            cleaner: cleaner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openPhotoQualitySheet(BuildContext context) {
+    final cleaner = controller.cleaner;
+    final isDark = controller.isDarkMode;
+    final reduceTransparency = controller.reduceTransparency;
+
+    GlassModalSheet.show<void>(
+      context: context,
+      detents: const {GlassSheetDetent.fitted},
+      surfaceStyle: GlassSurfaceStyle.solid,
+      expandedColor: const Color(0xFFF6F6F9),
+      expandedDarkColor: const Color(0xFF1C1C1E),
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: _IosTypography.base(isDark),
+          child: _PhotoQualitySheet(
+            controller: controller,
+            cleaner: cleaner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMediaCompressorSheet(BuildContext context) {
+    final cleaner = controller.cleaner;
+    final isDark = controller.isDarkMode;
+    final reduceTransparency = controller.reduceTransparency;
+
+    GlassModalSheet.show<void>(
+      context: context,
+      detents: const {GlassSheetDetent.fitted},
+      surfaceStyle: GlassSurfaceStyle.solid,
+      expandedColor: const Color(0xFFF6F6F9),
+      expandedDarkColor: const Color(0xFF1C1C1E),
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: _IosTypography.base(isDark),
+          child: _MediaCompressorSheet(
             controller: controller,
             cleaner: cleaner,
           ),
@@ -1495,6 +1598,14 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                       cleaner: widget.cleaner,
                       path: group.files[i].path,
                     ),
+                    onCompress: _isVisualMedia(group.files[i].path)
+                        ? () => showCompressionOptionsSheet(
+                              context: context,
+                              controller: widget.controller,
+                              cleaner: widget.cleaner,
+                              items: [group.files[i]],
+                            )
+                        : null,
                     onDetails: () =>
                         _openItemDetails(group.files[i], 'Duplicate'),
                     onDelete: () => confirmAndDeleteSingleCleanableItem(
@@ -1786,6 +1897,14 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                             cleaner: widget.cleaner,
                             path: item.path,
                           ),
+                  onCompress: !item.isDirectory && _isVisualMedia(item.path)
+                      ? () => showCompressionOptionsSheet(
+                            context: context,
+                            controller: widget.controller,
+                            cleaner: widget.cleaner,
+                            items: [item],
+                          )
+                      : null,
                   onDetails: item.isDirectory
                       ? null
                       : () => _openItemDetails(item, _title),
@@ -1849,6 +1968,7 @@ class _CleanSelectableFileRow extends StatelessWidget {
     this.controller,
     this.reduceTransparency = false,
     this.onPreview,
+    this.onCompress,
     this.onOpenWith,
     this.onDetails,
     this.onDelete,
@@ -1865,6 +1985,7 @@ class _CleanSelectableFileRow extends StatelessWidget {
   final MobileController? controller;
   final bool reduceTransparency;
   final VoidCallback? onPreview;
+  final VoidCallback? onCompress;
   final VoidCallback? onOpenWith;
   final VoidCallback? onDetails;
   final VoidCallback? onDelete;
@@ -1961,6 +2082,7 @@ class _CleanSelectableFileRow extends StatelessWidget {
                   isDark: isDark,
                   reduceTransparency: reduceTransparency,
                   onOpenWith: onOpenWith!,
+                  onCompress: onCompress,
                   onDetails: onDetails!,
                   onDelete: onDelete!,
                 ),

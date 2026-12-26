@@ -97,6 +97,7 @@ class _MediaSideMenuButton extends StatelessWidget {
     required this.onOpenWith,
     required this.onDetails,
     required this.onDelete,
+    this.onCompress,
   });
 
   final bool isDark;
@@ -104,6 +105,7 @@ class _MediaSideMenuButton extends StatelessWidget {
   final VoidCallback onOpenWith;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
+  final VoidCallback? onCompress;
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +143,21 @@ class _MediaSideMenuButton extends StatelessWidget {
             onOpenWith();
           },
         ),
+        if (onCompress != null)
+          GlassMenuItem(
+            title: 'Compress',
+            height: 44,
+            icon: Icon(
+              CupertinoIcons.arrow_down_right_arrow_up_left,
+              size: 17,
+              color: c.iconMuted,
+            ),
+            titleStyle: _IosTypography.button(isDark, fontSize: 14.5),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onCompress!();
+            },
+          ),
         GlassMenuItem(
           title: 'Details',
           height: 44,

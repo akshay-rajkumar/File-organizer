@@ -8,9 +8,11 @@ import android.os.Build
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
+import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,36 +24,58 @@ import kotlinx.coroutines.withContext
  * Native Android storage & MANAGE_EXTERNAL_STORAGE helper plugin on
  * `MethodChannel("com.ordo.android/storage")`.
  */
+@UnstableApi
 class OrdoAndroidPlugin :
     FlutterPlugin,
     MethodChannel.MethodCallHandler,
+    EventChannel.StreamHandler,
     ActivityAware,
     PluginRegistry.RequestPermissionsResultListener {
 
     companion object {
         private const val CHANNEL_NAME = "com.ordo.android/storage"
+        private const val PROGRESS_CHANNEL_NAME = "com.ordo.android/media_progress"
         private const val REQUEST_CODE_LEGACY_STORAGE = 41031
     }
 
     private lateinit var channel: MethodChannel
+    private lateinit var progressChannel: EventChannel
     private lateinit var appContext: Context
     private lateinit var storageOps: StorageOperations
+    private lateinit var photoOps: PhotoOperations
+    private lateinit var compressionOps: MediaCompressionOperations
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var progressSink: EventChannel.EventSink? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
         storageOps = StorageOperations(appContext)
+        photoOps = PhotoOperations(appContext)
+        compressionOps = MediaCompressionOperations(appContext)
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
         channel.setMethodCallHandler(this)
+        progressChannel = EventChannel(binding.binaryMessenger, PROGRESS_CHANNEL_NAME)
+        progressChannel.setStreamHandler(this)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        progressChannel.setStreamHandler(null)
+        progressSink = null
+        compressionOps.cancelVideoCompression()
         ioScope.cancel()
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        progressSink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        progressSink = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -150,6 +174,61 @@ class OrdoAndroidPlugin :
                         result.success(thumb)
                     }
                 }
+            }
+            "analyzePhotosBatch" -> {
+                val paths = call.argument<List<String>>("paths") ?: emptyList()
+                ioScope.launch {
+                    val fps = photoOps.analyzePhotosBatch(paths)
+                    withContext(Dispatchers.Main) {
+                        result.success(fps)
+                    }
+                }
+            }
+            "compressImage" -> {
+                val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                val maxDimension = call.argument<Int>("maxDimension") ?: 1920
+                val quality = call.argument<Int>("quality") ?: 80
+                val outputFormat = call.argument<String>("outputFormat") ?: "keepOriginal"
+                val saveMode = call.argument<String>("saveMode") ?: "saveCopy"
+                ioScope.launch {
+                    val res = compressionOps.compressImage(
+                        sourcePath = sourcePath,
+                        maxDimension = maxDimension,
+                        quality = quality,
+                        outputFormat = outputFormat,
+                        saveMode = saveMode,
+                    )
+                    withContext(Dispatchers.Main) {
+                        result.success(res)
+                    }
+                }
+            }
+            "compressVideo" -> {
+                val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                val maxHeight = call.argument<Int>("maxHeight") ?: 720
+                val targetBitrateBps = call.argument<Int>("targetBitrateBps") ?: 2200000
+                val saveMode = call.argument<String>("saveMode") ?: "saveCopy"
+                compressionOps.startVideoCompression(
+                    sourcePath = sourcePath,
+                    maxHeight = maxHeight,
+                    targetBitrateBps = targetBitrateBps,
+                    saveMode = saveMode,
+                    onProgress = { pct ->
+                        progressSink?.success(
+                            mapOf(
+                                "type" to "video_progress",
+                                "sourcePath" to sourcePath,
+                                "progress" to pct,
+                            ),
+                        )
+                    },
+                    onFinished = { res ->
+                        result.success(res)
+                    },
+                )
+            }
+            "cancelVideoCompression" -> {
+                result.success(compressionOps.cancelVideoCompression())
             }
             else -> result.notImplemented()
         }

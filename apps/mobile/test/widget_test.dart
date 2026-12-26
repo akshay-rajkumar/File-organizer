@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -380,6 +381,12 @@ void main() {
         }
       });
 
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        (call) async => null,
+      );
+
       controller = MobileController(
         storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
         secretStore: InMemorySecretStore(),
@@ -390,6 +397,11 @@ void main() {
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        null,
+      );
       await tester.runAsync(() async {
         if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
         if (await supportDir.exists()) await supportDir.delete(recursive: true);
@@ -408,13 +420,15 @@ void main() {
     expect(find.text('Duplicate Files (SHA-256)'), findsOneWidget);
     expect(find.text('WhatsApp & App Media'), findsOneWidget);
 
-    // Trigger system app cache shortcut (scroll into view below new v1.1 rows)
-    await tester.drag(
-      find.descendant(
-        of: find.byKey(const ValueKey('tab_clean')),
-        matching: find.byType(Scrollable),
-      ),
-      const Offset(0, -450),
+    // Trigger system app cache shortcut (scroll into view below new v1.1/v1.2 rows)
+    final cleanScrollable = find.descendant(
+      of: find.byKey(const ValueKey('tab_clean')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Review App Caches'),
+      200,
+      scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
     expect(find.text('Review App Caches'), findsOneWidget);
@@ -423,12 +437,10 @@ void main() {
     expect(openedStorageSettings, isTrue);
 
     // Scroll back up & run Isolate storage scan
-    await tester.drag(
-      find.descendant(
-        of: find.byKey(const ValueKey('tab_clean')),
-        matching: find.byType(Scrollable),
-      ),
-      const Offset(0, 450),
+    await tester.scrollUntilVisible(
+      find.text('Junk, Temp & Empty Folders'),
+      -200,
+      scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
     await tester.runAsync(() => controller.cleaner.startScan());
@@ -554,6 +566,12 @@ void main() {
         }
       });
 
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        (call) async => null,
+      );
+
       controller = MobileController(
         storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
         secretStore: InMemorySecretStore(),
@@ -564,6 +582,11 @@ void main() {
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        null,
+      );
       await tester.runAsync(() async {
         if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
         if (await supportDir.exists()) await supportDir.delete(recursive: true);
@@ -760,6 +783,12 @@ void main() {
         }
       });
 
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        (call) async => null,
+      );
+
       controller = MobileController(
         storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
         secretStore: InMemorySecretStore(),
@@ -770,6 +799,11 @@ void main() {
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        null,
+      );
       await tester.runAsync(() async {
         if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
         if (await supportDir.exists()) await supportDir.delete(recursive: true);
@@ -829,6 +863,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pump(const Duration(milliseconds: 950));
     await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 40 && controller.cleaner.isLoadingCompressible; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(oldScreenshot.existsSync(), isFalse);
     expect(newScreenshot.existsSync(), isTrue);
@@ -871,6 +911,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pump(const Duration(milliseconds: 950));
     await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 40 && controller.cleaner.isLoadingCompressible; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
 
     expect(exactArchive.existsSync(), isFalse);
@@ -1063,6 +1109,12 @@ void main() {
         }
       });
 
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        (call) async => null,
+      );
+
       controller = MobileController(
         storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
         secretStore: InMemorySecretStore(),
@@ -1073,6 +1125,11 @@ void main() {
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        null,
+      );
       await tester.runAsync(() async {
         if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
         if (await supportDir.exists()) await supportDir.delete(recursive: true);
@@ -1150,9 +1207,383 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pump(const Duration(milliseconds: 950));
     await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 40 && controller.cleaner.isLoadingCompressible; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
 
     expect(largeImg.existsSync(), isFalse);
     expect(deletedMediaPaths, contains(largeImg.path));
+  });
+
+  testWidgets(
+      'Ordo Android v1.2: Similar & Blurry Photo Finder + On-Device Image & Video Compressor',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory supportDir;
+    late MobileController controller;
+    late File camSharp;
+    late File camBlurry;
+    late File waCopy;
+    late File heavyVideo;
+    late File heavyPhoto;
+    late File thumbPng;
+    final deletedMediaPaths = <String>[];
+    final compressedRequests = <Map<String, dynamic>>[];
+
+    const tinyPngBytes = <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+      0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_sandbox/v1_2_ui_$suffix');
+      supportDir = Directory('/tmp/ordo_sandbox/v1_2_sup_$suffix');
+      await Directory(p.join(rootSandbox.path, 'DCIM', 'Camera'))
+          .create(recursive: true);
+      await Directory(
+        p.join(rootSandbox.path, 'WhatsApp', 'Media', 'WhatsApp Images'),
+      ).create(recursive: true);
+      await Directory(p.join(rootSandbox.path, 'Movies')).create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      thumbPng = File(p.join(supportDir.path, 'vthumb.png'));
+      await thumbPng.writeAsBytes(tinyPngBytes);
+
+      final oldTime = DateTime.now().toUtc().subtract(const Duration(days: 3));
+      camSharp = File(p.join(rootSandbox.path, 'DCIM', 'Camera', 'PXL_sharp.jpg'));
+      await camSharp.writeAsBytes(List<int>.filled(4000, 1));
+      await camSharp.setLastModified(oldTime);
+
+      camBlurry = File(p.join(rootSandbox.path, 'DCIM', 'Camera', 'PXL_blur.jpg'));
+      await camBlurry.writeAsBytes(List<int>.filled(3500, 2));
+      await camBlurry.setLastModified(oldTime.add(const Duration(seconds: 2)));
+
+      waCopy = File(
+        p.join(rootSandbox.path, 'WhatsApp', 'Media', 'WhatsApp Images', 'IMG_wa.jpg'),
+      );
+      await waCopy.writeAsBytes(List<int>.filled(900, 3));
+      await waCopy.setLastModified(oldTime.add(const Duration(minutes: 2)));
+
+      heavyPhoto = File(
+        p.join(rootSandbox.path, 'DCIM', 'Camera', 'PXL_heavy.jpg'),
+      );
+      await heavyPhoto.writeAsBytes(
+        List<int>.filled(2 * 1024 * 1024 + 512, 4),
+      );
+      await heavyPhoto.setLastModified(oldTime);
+
+      heavyVideo = File(p.join(rootSandbox.path, 'Movies', 'vacation_clip.mp4'));
+      await heavyVideo.writeAsBytes(
+        List<int>.filled(15 * 1024 * 1024 + 1024, 5),
+      );
+      await heavyVideo.setLastModified(oldTime);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'root',
+                'name': 'Internal Storage',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          case 'getStorageStats':
+            return {
+              'totalBytes': 128 * 1024 * 1024 * 1024,
+              'availableBytes': 70 * 1024 * 1024 * 1024,
+              'usedBytes': 58 * 1024 * 1024 * 1024,
+            };
+          case 'getVideoThumbnail':
+            return {'thumbPath': thumbPng.path, 'durationMs': 18000};
+          case 'analyzePhotosBatch':
+            final paths = (call.arguments['paths'] as List).cast<String>();
+            final out = <Map<String, dynamic>>[];
+            for (final path in paths) {
+              if (path == camSharp.path) {
+                out.add({
+                  'path': path,
+                  'name': 'PXL_sharp.jpg',
+                  'sizeBytes': 4000,
+                  'modifiedAt': oldTime.toIso8601String(),
+                  'width': 4000,
+                  'height': 3000,
+                  'dHash64Hex': '1122334455667788',
+                  'sharpnessScore': 180.0,
+                  'edgeDensity': 0.30,
+                  'parentFolder': p.dirname(path),
+                });
+              } else if (path == camBlurry.path) {
+                out.add({
+                  'path': path,
+                  'name': 'PXL_blur.jpg',
+                  'sizeBytes': 3500,
+                  'modifiedAt': oldTime.add(const Duration(seconds: 2)).toIso8601String(),
+                  'width': 4000,
+                  'height': 3000,
+                  'dHash64Hex': '1122334455667789',
+                  'sharpnessScore': 25.0,
+                  'edgeDensity': 0.25,
+                  'parentFolder': p.dirname(path),
+                });
+              } else if (path == waCopy.path) {
+                out.add({
+                  'path': path,
+                  'name': 'IMG_wa.jpg',
+                  'sizeBytes': 900,
+                  'modifiedAt': oldTime.add(const Duration(minutes: 2)).toIso8601String(),
+                  'width': 1280,
+                  'height': 960,
+                  'dHash64Hex': '112233445566778a',
+                  'sharpnessScore': 150.0,
+                  'edgeDensity': 0.25,
+                  'parentFolder': p.dirname(path),
+                });
+              } else {
+                out.add({
+                  'path': path,
+                  'name': p.basename(path),
+                  'sizeBytes': 2 * 1024 * 1024 + 512,
+                  'modifiedAt': oldTime.toIso8601String(),
+                  'width': 4000,
+                  'height': 3000,
+                  'dHash64Hex': 'ff00ff00ff00ff00',
+                  'sharpnessScore': 72.0,
+                  'edgeDensity': 0.25,
+                  'parentFolder': p.dirname(path),
+                });
+              }
+            }
+            return out;
+          case 'compressVideo':
+            final args = Map<String, dynamic>.from(call.arguments as Map);
+            compressedRequests.add({'kind': 'video', ...args});
+            return {
+              'sourcePath': args['sourcePath'],
+              'outputPath': '/tmp/vacation_clip_compressed.mp4',
+              'originalBytes': 15 * 1024 * 1024 + 1024,
+              'compressedBytes': 5 * 1024 * 1024,
+              'savedBytes': 10 * 1024 * 1024 + 1024,
+              'savingsPercent': 66.7,
+              'skippedAlreadyOptimal': false,
+              'error': null,
+            };
+          case 'compressImage':
+            final args = Map<String, dynamic>.from(call.arguments as Map);
+            compressedRequests.add({'kind': 'image', ...args});
+            return {
+              'sourcePath': args['sourcePath'],
+              'outputPath': '/tmp/PXL_heavy_compressed.jpg',
+              'originalBytes': 2 * 1024 * 1024 + 512,
+              'compressedBytes': 600 * 1024,
+              'savedBytes': 1500 * 1024,
+              'savingsPercent': 70.0,
+              'skippedAlreadyOptimal': false,
+              'error': null,
+            };
+          case 'notifyFilesDeleted':
+            final paths = (call.arguments['paths'] as List).cast<String>();
+            deletedMediaPaths.addAll(paths);
+            return paths.length;
+          default:
+            return null;
+        }
+      });
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        (call) async => null,
+      );
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('com.ordo.android/media_progress'),
+        null,
+      );
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clean').first);
+    await tester.pumpAndSettle();
+
+    final cleanScrollable = find.descendant(
+      of: find.byKey(const ValueKey('tab_clean')),
+      matching: find.byType(Scrollable),
+    );
+
+    // 1. Similar & Blurry Photos: cluster ★ Best badge, Keep Best, Select Rest -> Delete, Blurry sensitivity pills
+    await tester.scrollUntilVisible(
+      find.text('Review App Caches'),
+      200,
+      scrollable: cleanScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Similar & Blurry Photos'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    for (var i = 0;
+        i < 40 &&
+            (controller.cleaner.isAnalyzingPhotos ||
+                controller.cleaner.photoQualityResult == null);
+        i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(controller.cleaner.errorMessage, isNull);
+    expect(controller.cleaner.photoQualityResult, isNotNull);
+
+    expect(find.text('Similar (1)'), findsOneWidget);
+    expect(find.text('Blurry (1)'), findsOneWidget);
+    expect(find.text('★ Best'), findsOneWidget);
+
+    await tester.tap(find.text('Keep Best, Select Rest'));
+    await tester.pumpAndSettle();
+    expect(controller.cleaner.isSelected(camSharp.path), isFalse);
+    expect(controller.cleaner.isSelected(camBlurry.path), isTrue);
+    expect(controller.cleaner.isSelected(waCopy.path), isTrue);
+
+    // Switch to Blurry tab & test instant sensitivity filtering (Balanced -> Sensitive)
+    await tester.tap(find.text('Blurry (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sensitive'));
+    await tester.pumpAndSettle();
+    expect(find.text('Blurry (2)'), findsOneWidget);
+
+    // Switch back to Similar & delete the selected non-best photos
+    await tester.tap(find.text('Similar (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Delete Selected'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 40 && controller.cleaner.isLoadingCompressible; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(camSharp.existsSync(), isTrue);
+    expect(camBlurry.existsSync(), isFalse);
+    expect(waCopy.existsSync(), isFalse);
+    expect(deletedMediaPaths, containsAll([camBlurry.path, waCopy.path]));
+
+    // Close Similar & Blurry Photos sheet
+    await tester.tap(find.byIcon(CupertinoIcons.xmark).first);
+    await tester.pumpAndSettle();
+
+    // 2. Compress Media: pick Heavy Video -> Replace Original amber warning -> Compress via HUD
+    await tester.scrollUntilVisible(
+      find.text('Review App Caches'),
+      200,
+      scrollable: cleanScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compress Media'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    for (var i = 0;
+        i < 40 &&
+            (controller.cleaner.isLoadingCompressible ||
+                controller.cleaner.compressibleVideos.isEmpty);
+        i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('Heavy Videos (1)'), findsOneWidget);
+    expect(find.text('Heavy Photos (1)'), findsOneWidget);
+    expect(find.text('vacation_clip.mp4'), findsOneWidget);
+
+    await tester.tap(find.text('vacation_clip.mp4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Configure Compression'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Compression Options'), findsOneWidget);
+    await tester.tap(find.text('Replace Original'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Original file will be overwritten after verifying smaller output'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Save as Copy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Compress (1 item'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isCompressing; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    for (var i = 0; i < 40 && controller.cleaner.isLoadingCompressible; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(compressedRequests, hasLength(1));
+    expect(compressedRequests.single['kind'], 'video');
+    expect(compressedRequests.single['saveMode'], 'saveCopy');
   });
 }

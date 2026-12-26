@@ -204,6 +204,45 @@ void main() {
               'thumbPath': '/tmp/ordo_thumb_123.jpg',
               'durationMs': 84000,
             };
+          case 'analyzePhotosBatch':
+            return [
+              {
+                'path': '/storage/emulated/0/DCIM/Camera/IMG_1.jpg',
+                'name': 'IMG_1.jpg',
+                'sizeBytes': 4200000,
+                'modifiedAt': '2026-12-20T10:00:00.000Z',
+                'width': 4000,
+                'height': 3000,
+                'dHash64Hex': '123456789abcdef0',
+                'sharpnessScore': 140.5,
+                'edgeDensity': 0.25,
+                'parentFolder': '/storage/emulated/0/DCIM/Camera',
+              },
+            ];
+          case 'compressImage':
+            return {
+              'sourcePath': (call.arguments as Map)['sourcePath'],
+              'outputPath': '/storage/emulated/0/DCIM/Camera/IMG_1_compressed.jpg',
+              'originalBytes': 4000000,
+              'compressedBytes': 1200000,
+              'savedBytes': 2800000,
+              'savingsPercent': 70.0,
+              'skippedAlreadyOptimal': false,
+              'error': null,
+            };
+          case 'compressVideo':
+            return {
+              'sourcePath': (call.arguments as Map)['sourcePath'],
+              'outputPath': '/storage/emulated/0/Movies/VID_1_compressed.mp4',
+              'originalBytes': 50000000,
+              'compressedBytes': 18000000,
+              'savedBytes': 32000000,
+              'savingsPercent': 64.0,
+              'skippedAlreadyOptimal': false,
+              'error': null,
+            };
+          case 'cancelVideoCompression':
+            return true;
           default:
             return null;
         }
@@ -248,6 +287,27 @@ void main() {
       expect(thumb1?.durationMs, 84000);
       expect(thumb2?.thumbPath, '/tmp/ordo_thumb_123.jpg');
 
+      final fps = await bridge.analyzePhotosBatch([
+        '/storage/emulated/0/DCIM/Camera/IMG_1.jpg',
+      ]);
+      expect(fps, hasLength(1));
+      expect(fps.single.sharpnessScore, 140.5);
+
+      final imgComp = await bridge.compressImage(
+        sourcePath: '/storage/emulated/0/DCIM/Camera/IMG_1.jpg',
+        preset: CompressionPreset.balanced,
+      );
+      expect(imgComp.succeeded, isTrue);
+      expect(imgComp.savedBytes, 2800000);
+
+      final vidComp = await bridge.compressVideo(
+        sourcePath: '/storage/emulated/0/Movies/VID_1.mp4',
+        preset: CompressionPreset.balanced,
+      );
+      expect(vidComp.succeeded, isTrue);
+      expect(vidComp.savedBytes, 32000000);
+      expect(await bridge.cancelVideoCompression(), isTrue);
+
       // Second getVideoThumbnail hit memory cache, so MethodChannel was called only once.
       expect(calls, [
         'hasAllFilesAccess',
@@ -260,6 +320,10 @@ void main() {
         'openFileWith',
         'openFileWith',
         'getVideoThumbnail',
+        'analyzePhotosBatch',
+        'compressImage',
+        'compressVideo',
+        'cancelVideoCompression',
       ]);
     });
   });

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
+import 'package:ordo_core/ordo_core.dart';
 
 class StandardDirectoryEntry {
   const StandardDirectoryEntry({
@@ -88,17 +91,42 @@ class OpenFileResult {
   final String? errorMessage;
 }
 
+class VideoCompressionProgress {
+  const VideoCompressionProgress({
+    required this.sourcePath,
+    required this.progressPercent,
+  });
+
+  final String sourcePath;
+  final int progressPercent;
+}
+
 /// Platform bridge to `OrdoAndroidPlugin` (`com.ordo.android/storage`).
 class AndroidStorageBridge {
-  AndroidStorageBridge({MethodChannel? channel})
-      : _channel = channel ?? defaultChannel;
+  AndroidStorageBridge({
+    MethodChannel? channel,
+    EventChannel? progressChannel,
+  })  : _channel = channel ?? defaultChannel,
+        _progressChannel = progressChannel ?? defaultProgressChannel;
 
   static const MethodChannel defaultChannel =
       MethodChannel('com.ordo.android/storage');
+  static const EventChannel defaultProgressChannel =
+      EventChannel('com.ordo.android/media_progress');
 
   final MethodChannel _channel;
+  final EventChannel _progressChannel;
   final Map<String, VideoThumbnailResult?> _thumbMemoryCache = {};
   final Map<String, Future<VideoThumbnailResult?>> _inflightThumbs = {};
+
+  Stream<VideoCompressionProgress> get videoCompressionProgressStream =>
+      _progressChannel.receiveBroadcastStream().map((event) {
+        final map = Map<dynamic, dynamic>.from(event as Map);
+        return VideoCompressionProgress(
+          sourcePath: map['sourcePath'] as String? ?? '',
+          progressPercent: (map['progress'] as num? ?? 0).toInt(),
+        );
+      });
 
   Future<bool> hasAllFilesAccess() async {
     final granted = await _channel.invokeMethod<bool>('hasAllFilesAccess');
@@ -216,5 +244,76 @@ class AndroidStorageBridge {
     _thumbMemoryCache.removeWhere(
       (key, _) => set.any((p) => key.startsWith('$p@')),
     );
+  }
+
+  Future<List<PhotoFingerprint>> analyzePhotosBatch(List<String> paths) async {
+    if (paths.isEmpty) return const [];
+    final raw = await _channel.invokeMethod<List<dynamic>>(
+      'analyzePhotosBatch',
+      {'paths': paths},
+    );
+    if (raw == null) return const [];
+    return raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map((m) => PhotoFingerprint.fromJson(Map<String, dynamic>.from(m)))
+        .toList(growable: false);
+  }
+
+  Future<CompressionResult> compressImage({
+    required String sourcePath,
+    required CompressionPreset preset,
+    CompressionOutputFormat outputFormat = CompressionOutputFormat.keepOriginal,
+    CompressionSaveMode saveMode = CompressionSaveMode.saveCopy,
+  }) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'compressImage',
+      {
+        'sourcePath': sourcePath,
+        'maxDimension': preset.imageMaxDimension,
+        'quality': preset.imageQuality,
+        'outputFormat': outputFormat.name,
+        'saveMode': saveMode.name,
+      },
+    );
+    if (raw == null) {
+      return CompressionResult.fromSizes(
+        sourcePath: sourcePath,
+        originalBytes: 0,
+        compressedBytes: 0,
+        error: 'Empty compressor response.',
+      );
+    }
+    return CompressionResult.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<CompressionResult> compressVideo({
+    required String sourcePath,
+    required CompressionPreset preset,
+    CompressionSaveMode saveMode = CompressionSaveMode.saveCopy,
+  }) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'compressVideo',
+      {
+        'sourcePath': sourcePath,
+        'maxHeight': preset.videoMaxHeight,
+        'targetBitrateBps': preset.videoTargetBitrateBps,
+        'saveMode': saveMode.name,
+      },
+    );
+    if (raw == null) {
+      return CompressionResult.fromSizes(
+        sourcePath: sourcePath,
+        originalBytes: 0,
+        compressedBytes: 0,
+        error: 'Empty video compressor response.',
+      );
+    }
+    return CompressionResult.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<bool> cancelVideoCompression() async {
+    final cancelled =
+        await _channel.invokeMethod<bool>('cancelVideoCompression');
+    return cancelled ?? false;
   }
 }
