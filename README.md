@@ -6,7 +6,7 @@
 
 A local-first, privacy-focused file organizer and storage cleaner built on a shared hexagonal Dart core (**`ordo_core`**) powering:
 
-* **Ordo Android (`apps/mobile`)** — Android app (`io.github.akshayrajkumar.ordo`, Android 8.0+ / API 26–36) featuring folder organization, a Play-Store-compliant Storage Cleaner, Similar & Blurry Photo Finder, On-Device Media Compressor, Undo History, optional BYOK AI sorting, and an iOS 27 Liquid Glass interface (`liquid_glass_widgets`).
+* **Ordo Android (`apps/mobile`)** — Android app (`io.github.akshayrajkumar.ordo`, Android 8.0+ / API 26–36) featuring folder organization, a Play-Store-compliant Storage Cleaner, Swipe Clean photo triage, Similar & Blurry Photo Finder, On-Device Media Compressor, Undo History, optional BYOK AI sorting, and an iOS 27 Liquid Glass interface (`liquid_glass_widgets`).
 * **Ordo Desktop (`apps/desktop`)** — Flutter Linux Desktop GUI (`ordo_desktop`) with a native frosted sidebar, dry-run preview, Linux Storage Cleaner (junk, obsolete installers, SHA-256 duplicates, large files, user caches & Trash), batch undo history, and rules/AI settings.
 * **Ordo CLI (`apps/cli`)** — Standalone Dart CLI (`ordo`) for rule-driven sorting, dry-run planning, and batch rollback.
 
@@ -39,6 +39,7 @@ A local-first, privacy-focused file organizer and storage cleaner built on a sha
   * **Redundant Archives:** Flags `.zip`, `.tar.*`, `.rar`, and `.7z` archives whose extracted sibling folder already exists (`Exact` vs `Partial` confidence), leaving extracted folders untouched.
   * **Visual Folder Space Analyzer:** Proportional folder usage drilldown and a **Recent (7d)** heavy-files view.
   * **Similar & Blurry Photo Finder:** Native `dHash64` + Union-Find burst clustering with weighted `★ Best` shot protection (`Sharpness`, `Resolution`, `Size`), plus instant `Strict | Balanced | Sensitive` Laplacian blur filtering (excluding screenshots & flat UI graphics).
+  * **Swipe Clean Photos:** Physics-driven card-deck photo triage grouped by **Albums** or **By Month** (`SwipePhotoScanner`), displaying full uncropped images (`BoxFit.contain`), `KEEP`/`DELETE` overlays, **Rewind** support, persistent `swipe_reviewed.json` resume checkpoints, and a staged Trash Queue requiring explicit confirmation before deletion (also directly launchable from **Smart Screenshots** and **WhatsApp & App Media**).
   * **On-Device Image & Video Compressor:** EXIF-safe image compression (`Keep Format | WebP | JPEG`, `Archival | Balanced | Max Savings`) and hardware-accelerated H.264 video compression via Jetpack Media3 `Transformer` (`1.9.2`), defaulting to safe atomic **`Save as Copy`** (or verified atomic **`Replace Original`**) with live cancelable progress.
   * **Unified Media Lightbox & File Details:** Pinch-to-zoom image preview, inline `PlatformView` video player (`video_player`), `Compress`, secure `FileProvider` **Open With**, full `FileStat` + on-demand SHA-256 inspection, and safe single-file deletion.
 * **Explicit Confirmation Only:** Every cleaner operation shows a read-only preview first and requires an explicit confirmation dialog clearly warning that permanent deletions cannot be undone.

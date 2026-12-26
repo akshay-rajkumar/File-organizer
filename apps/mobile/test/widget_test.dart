@@ -1586,4 +1586,202 @@ void main() {
     expect(compressedRequests.single['kind'], 'video');
     expect(compressedRequests.single['saveMode'], 'saveCopy');
   });
+
+  testWidgets(
+      'Ordo Android Swipe Clean: album/month picker, Tinder gesture physics, rewind, trash queue & confirmed delete',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory supportDir;
+    late MobileController controller;
+    late File cam1;
+    late File cam2;
+    late File cam3;
+    final deletedMediaPaths = <String>[];
+
+    const tinyPngBytes = <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+      0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_sandbox/swipe_ui_$suffix');
+      supportDir = Directory('/tmp/ordo_sandbox/swipe_sup_$suffix');
+      await Directory(p.join(rootSandbox.path, 'DCIM', 'Camera'))
+          .create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      final t0 = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      cam1 = File(p.join(rootSandbox.path, 'DCIM', 'Camera', 'cam_newest.png'));
+      cam2 = File(p.join(rootSandbox.path, 'DCIM', 'Camera', 'cam_middle.png'));
+      cam3 = File(p.join(rootSandbox.path, 'DCIM', 'Camera', 'cam_oldest.png'));
+      await cam1.writeAsBytes(tinyPngBytes);
+      await cam2.writeAsBytes(tinyPngBytes);
+      await cam3.writeAsBytes(tinyPngBytes);
+      await cam1.setLastModified(t0.add(const Duration(hours: 2)));
+      await cam2.setLastModified(t0.add(const Duration(hours: 1)));
+      await cam3.setLastModified(t0);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'root',
+                'name': 'Internal Storage',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          case 'getStorageStats':
+            return {
+              'totalBytes': 128 * 1024 * 1024 * 1024,
+              'availableBytes': 70 * 1024 * 1024 * 1024,
+              'usedBytes': 58 * 1024 * 1024 * 1024,
+            };
+          case 'notifyFilesDeleted':
+            final paths = (call.arguments['paths'] as List).cast<String>();
+            deletedMediaPaths.addAll(paths);
+            return paths.length;
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clean').first);
+    await tester.pumpAndSettle();
+
+    final cleanScrollable = find.descendant(
+      of: find.byKey(const ValueKey('tab_clean')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Review App Caches'),
+      200,
+      scrollable: cleanScrollable,
+    );
+    await tester.pumpAndSettle();
+
+    // Open Swipe Clean Photos picker
+    await tester.tap(find.text('Swipe Clean Photos'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    for (var i = 0;
+        i < 40 &&
+            (controller.cleaner.isScanningSwipe ||
+                controller.cleaner.swipeScanResult == null);
+        i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('Albums'), findsOneWidget);
+    expect(find.text('By Month'), findsOneWidget);
+    expect(find.text('Camera'), findsOneWidget);
+
+    // Check By Month view too
+    await tester.tap(find.text('By Month'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+
+    // Launch Camera swipe deck
+    await tester.tap(find.text('Camera'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 3'), findsOneWidget);
+
+    // 1. Swipe Right via drag past threshold (KEEP cam_newest.png)
+    await tester.drag(find.byKey(ValueKey(cam1.path)), const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 3'), findsOneWidget);
+
+    // 2. Tap Trash action button (stages cam_middle.png in Trash Queue)
+    await tester.tap(find.bySemanticsLabel('Trash photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 of 3'), findsOneWidget);
+    expect(cam2.existsSync(), isTrue); // Never permanently deleted on swipe!
+
+    // 3. Tap Rewind -> restores cam_middle.png back to deck
+    await tester.tap(find.bySemanticsLabel('Rewind'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 of 3'), findsOneWidget);
+
+    // 4. Swipe Left via drag for cam_middle.png, then Trash cam_oldest.png via button
+    await tester.drag(find.byKey(ValueKey(cam2.path)), const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Trash photo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('All Caught Up!'), findsOneWidget);
+    expect(find.textContaining('Kept 1 · Queued 2'), findsOneWidget);
+
+    // 5. Open Review & Delete Trash Sheet -> Restore cam_middle -> Delete cam_oldest safely
+    await tester.tap(find.textContaining('Review & Delete 2 Photos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review Trash Queue'), findsOneWidget);
+
+    // Uncheck first tile in Trash grid to restore it cleanly
+    final firstTileCheck = find.byIcon(CupertinoIcons.check_mark).first;
+    await tester.tap(firstTileCheck);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('Delete Selected (1'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('cannot be undone'), findsOneWidget);
+
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    // Verify cam_oldest deleted, cam_newest kept, cam_middle restored & intact
+    expect(cam1.existsSync(), isTrue);
+    expect(cam2.existsSync(), isTrue);
+    expect(cam3.existsSync(), isFalse);
+    expect(deletedMediaPaths, [cam3.path]);
+  });
 }

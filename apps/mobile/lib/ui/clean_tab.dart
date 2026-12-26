@@ -373,6 +373,40 @@ class _IosCleanTab extends StatelessWidget {
                               _openMediaCompressorSheet(context);
                             },
                           ),
+                          Builder(
+                            builder: (_) {
+                              final swipeScan = cleaner.swipeScanResult;
+                              return GlassListTile(
+                                leading: const _CategoryBadgeIcon(
+                                  icon: CupertinoIcons.rectangle_stack_fill,
+                                  color: Color(0xFFFF9F0A),
+                                ),
+                                title: Text(
+                                  'Swipe Clean Photos',
+                                  style: _IosTypography.body(isDark),
+                                ),
+                                subtitle: Text(
+                                  swipeScan == null
+                                      ? 'Swipe left to trash, right to keep — album by album'
+                                      : '${swipeScan.totalUnreviewedCount} unreviewed · Swipe left to trash, right to keep',
+                                  style: _IosTypography.secondary(isDark),
+                                ),
+                                trailing: Icon(
+                                  CupertinoIcons.chevron_right,
+                                  size: 16,
+                                  color: c.tertiaryText,
+                                ),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  showSwipeAlbumPickerSheet(
+                                    context: context,
+                                    controller: controller,
+                                    cleaner: cleaner,
+                                  );
+                                },
+                              );
+                            },
+                          ),
                         ],
                       ),
                     ),

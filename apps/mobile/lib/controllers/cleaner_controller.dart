@@ -51,13 +51,17 @@ class CleanerController extends ChangeNotifier {
       CompressionPreset preset,
       CompressionSaveMode saveMode,
     )? customVideoCompressor,
+    String? swipeReviewedFilePath,
   })  : _bridge = storageBridge ?? AndroidStorageBridge(),
         _scanRunner = customScanner,
         _deleteRunner = customExecutor,
         _spaceRunner = customSpaceAnalyzer,
         _photoAnalyzerRunner = customPhotoQualityAnalyzer,
         _imageCompressorRunner = customImageCompressor,
-        _videoCompressorRunner = customVideoCompressor;
+        _videoCompressorRunner = customVideoCompressor,
+        _swipeCheckpointStore = swipeReviewedFilePath != null
+            ? SwipeCheckpointStore(filePath: swipeReviewedFilePath)
+            : null;
 
   final AndroidStorageBridge _bridge;
   final String Function() storageRootProvider;
@@ -89,11 +93,17 @@ class CleanerController extends ChangeNotifier {
     CompressionPreset preset,
     CompressionSaveMode saveMode,
   )? _videoCompressorRunner;
+  final SwipeCheckpointStore? _swipeCheckpointStore;
 
   StorageVolumeStats? _volumeStats;
   CleanScanResult? _rawScanResult;
   FolderSpaceScanResult? _folderSpaceResult;
   PhotoQualityScanResult? _rawPhotoQualityResult;
+  SwipeScanResult? _swipeScanResult;
+  Set<String> _swipeReviewedKeys = <String>{};
+  bool _swipeCheckpointsLoaded = false;
+  bool _isScanningSwipe = false;
+  String _swipeScanPhase = '';
   List<CleanableItem>? _compressibleVideos;
   List<CleanableItem>? _compressiblePhotos;
   BlurSensitivity _blurSensitivity = BlurSensitivity.balanced;
@@ -137,6 +147,10 @@ class CleanerController extends ChangeNotifier {
   int get photoTotalCount => _photoTotalCount;
   bool get isLoadingCompressible => _isLoadingCompressible;
   bool get isCompressing => _isCompressing;
+  SwipeScanResult? get swipeScanResult => _swipeScanResult;
+  Set<String> get swipeReviewedKeys => Set<String>.unmodifiable(_swipeReviewedKeys);
+  bool get isScanningSwipe => _isScanningSwipe;
+  String get swipeScanPhase => _swipeScanPhase;
   List<CleanableItem> get compressibleVideos =>
       _compressibleVideos ?? const [];
   List<CleanableItem> get compressiblePhotos =>
@@ -656,61 +670,63 @@ class CleanerController extends ChangeNotifier {
   void _pruneDeletedPaths(Set<String> deleted) {
     _selectedPaths.removeAll(deleted);
     final raw = _rawScanResult;
-    if (raw == null) return;
-
-    final newJunk = raw.junkItems
-        .where((e) => !deleted.contains(e.path))
-        .toList(growable: false);
-    final newApks = raw.apkItems
-        .where((e) => !deleted.contains(e.path))
-        .toList(growable: false);
-    final newEmpty = raw.emptyFolders
-        .where((e) => !deleted.contains(e.path))
-        .toList(growable: false);
-    final newLarge = raw.largeFiles
-        .where((e) => !deleted.contains(e.path))
-        .toList(growable: false);
-
-    final newGroups = <DuplicateGroup>[];
-    for (final group in raw.duplicateGroups) {
-      final remaining = group.files
+    if (raw != null) {
+      final newJunk = raw.junkItems
           .where((e) => !deleted.contains(e.path))
           .toList(growable: false);
-      if (remaining.length >= 2) {
-        newGroups.add(
-          DuplicateGroup(
-            sha256: group.sha256,
-            fileSizeBytes: group.fileSizeBytes,
-            files: remaining,
-          ),
-        );
-      }
-    }
-
-    final newWhatsApp = <String, List<CleanableItem>>{};
-    for (final entry in raw.whatsappBuckets.entries) {
-      final remaining = entry.value
+      final newApks = raw.apkItems
           .where((e) => !deleted.contains(e.path))
           .toList(growable: false);
-      if (remaining.isNotEmpty) {
-        newWhatsApp[entry.key] = remaining;
+      final newEmpty = raw.emptyFolders
+          .where((e) => !deleted.contains(e.path))
+          .toList(growable: false);
+      final newLarge = raw.largeFiles
+          .where((e) => !deleted.contains(e.path))
+          .toList(growable: false);
+
+      final newGroups = <DuplicateGroup>[];
+      for (final group in raw.duplicateGroups) {
+        final remaining = group.files
+            .where((e) => !deleted.contains(e.path))
+            .toList(growable: false);
+        if (remaining.length >= 2) {
+          newGroups.add(
+            DuplicateGroup(
+              sha256: group.sha256,
+              fileSizeBytes: group.fileSizeBytes,
+              files: remaining,
+            ),
+          );
+        }
       }
+
+      final newWhatsApp = <String, List<CleanableItem>>{};
+      for (final entry in raw.whatsappBuckets.entries) {
+        final remaining = entry.value
+            .where((e) => !deleted.contains(e.path))
+            .toList(growable: false);
+        if (remaining.isNotEmpty) {
+          newWhatsApp[entry.key] = remaining;
+        }
+      }
+
+      _rawScanResult = CleanScanResult(
+        scannedAt: raw.scannedAt,
+        scanDuration: raw.scanDuration,
+        breakdown: raw.breakdown,
+        junkItems: newJunk,
+        apkItems: newApks,
+        emptyFolders: newEmpty,
+        duplicateGroups: newGroups,
+        largeFiles: newLarge,
+        whatsappBuckets: newWhatsApp,
+        screenshotScan: raw.screenshotScan?.removeDeletedPaths(deleted),
+        redundantArchiveScan:
+            raw.redundantArchiveScan?.removeDeletedPaths(deleted),
+        appMediaScan: raw.appMediaScan?.removeDeletedPaths(deleted),
+      );
     }
 
-    _rawScanResult = CleanScanResult(
-      scannedAt: raw.scannedAt,
-      scanDuration: raw.scanDuration,
-      breakdown: raw.breakdown,
-      junkItems: newJunk,
-      apkItems: newApks,
-      emptyFolders: newEmpty,
-      duplicateGroups: newGroups,
-      largeFiles: newLarge,
-      whatsappBuckets: newWhatsApp,
-      screenshotScan: raw.screenshotScan?.removeDeletedPaths(deleted),
-      redundantArchiveScan: raw.redundantArchiveScan?.removeDeletedPaths(deleted),
-      appMediaScan: raw.appMediaScan?.removeDeletedPaths(deleted),
-    );
     _folderSpaceResult = _folderSpaceResult?.removeDeletedPaths(deleted);
     _rawPhotoQualityResult =
         _rawPhotoQualityResult?.removeDeletedPaths(deleted);
@@ -723,6 +739,26 @@ class CleanerController extends ChangeNotifier {
       _compressiblePhotos = _compressiblePhotos!
           .where((e) => !deleted.contains(e.path))
           .toList(growable: false);
+    }
+    if (_swipeReviewedKeys.isNotEmpty) {
+      final beforeCount = _swipeReviewedKeys.length;
+      _swipeReviewedKeys.removeWhere((k) => deleted.any((d) => k.startsWith('$d|')));
+      if (_swipeReviewedKeys.length != beforeCount) {
+        unawaited(
+          _swipeCheckpointStore?.save(_swipeReviewedKeys) ?? Future<void>.value(),
+        );
+      }
+    }
+    final swipe = _swipeScanResult;
+    if (swipe != null) {
+      final remainingPhotos = swipe.allPhotos
+          .where((e) => !deleted.contains(e.path))
+          .toList(growable: false);
+      _swipeScanResult = SwipePhotoScanner.buildResultFromPhotos(
+        remainingPhotos,
+        reviewedKeys: _swipeReviewedKeys,
+        scanDuration: swipe.scanDuration,
+      );
     }
     _bridge.evictVideoThumbnailCache(deleted);
   }
@@ -1064,6 +1100,84 @@ class CleanerController extends ChangeNotifier {
     } catch (_) {
       // Ignore if running in mock/image pass.
     }
+  }
+
+  // ---- Swipe Clean Photo Triage ----
+
+  Future<void> ensureSwipeCheckpointsLoaded() async {
+    if (_swipeCheckpointsLoaded) return;
+    _swipeCheckpointsLoaded = true;
+    final store = _swipeCheckpointStore;
+    if (store != null) {
+      _swipeReviewedKeys = await store.load();
+    }
+  }
+
+  Future<void> scanSwipePhotos({bool forceRefresh = false}) async {
+    if (_isScanningSwipe) return;
+    if (!forceRefresh && _swipeScanResult != null) return;
+
+    _isScanningSwipe = true;
+    _swipeScanPhase = 'Scanning photos by album...';
+    notifyListeners();
+
+    try {
+      await ensureSwipeCheckpointsLoaded();
+      final rootPath = storageRootProvider();
+      _swipeScanResult = await _scanSwipePhotosInIsolate(
+        rootPath,
+        Set<String>.from(_swipeReviewedKeys),
+      );
+    } catch (e) {
+      _errorMessage = 'Swipe photo scan failed: $e';
+    } finally {
+      _isScanningSwipe = false;
+      _swipeScanPhase = '';
+      notifyListeners();
+    }
+  }
+
+  void markSwipePhotoReviewed(String checkpointKey) {
+    if (_swipeReviewedKeys.add(checkpointKey)) {
+      _rebuildSwipeScanInMemory();
+      unawaited(
+        _swipeCheckpointStore?.save(_swipeReviewedKeys) ?? Future<void>.value(),
+      );
+    }
+  }
+
+  void unmarkSwipePhotoReviewed(String checkpointKey) {
+    if (_swipeReviewedKeys.remove(checkpointKey)) {
+      _rebuildSwipeScanInMemory();
+      unawaited(
+        _swipeCheckpointStore?.save(_swipeReviewedKeys) ?? Future<void>.value(),
+      );
+    }
+  }
+
+  void resetSwipeBucketProgress(SwipeBucket bucket) {
+    var removed = false;
+    for (final item in bucket.items) {
+      if (_swipeReviewedKeys.remove(item.checkpointKey)) {
+        removed = true;
+      }
+    }
+    if (!removed) return;
+    _rebuildSwipeScanInMemory();
+    unawaited(
+      _swipeCheckpointStore?.save(_swipeReviewedKeys) ?? Future<void>.value(),
+    );
+    notifyListeners();
+  }
+
+  void _rebuildSwipeScanInMemory() {
+    final current = _swipeScanResult;
+    if (current == null) return;
+    _swipeScanResult = SwipePhotoScanner.buildResultFromPhotos(
+      current.allPhotos,
+      reviewedKeys: _swipeReviewedKeys,
+      scanDuration: current.scanDuration,
+    );
   }
 
   Future<FolderSpaceScanResult> _runSpaceAnalysisInIsolate(
@@ -1457,3 +1571,14 @@ Future<PhotoQualityScanResult> _analyzePhotosInIsolate(
 
 Future<_CollectedMediaPair> _collectCompressibleInIsolate(String rootPath) =>
     Isolate.run(() => _collectCompressibleCandidatesSync(rootPath));
+
+Future<SwipeScanResult> _scanSwipePhotosInIsolate(
+  String rootPath,
+  Set<String> reviewedKeys,
+) =>
+    Isolate.run(
+      () => SwipePhotoScanner().scanSync(
+        rootPath,
+        reviewedKeys: reviewedKeys,
+      ),
+    );

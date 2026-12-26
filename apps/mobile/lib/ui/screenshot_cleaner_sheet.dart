@@ -185,6 +185,8 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                         children: [
                           Text(
                             'Smart Screenshots',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: _IosTypography.title(isDark),
                           ),
                           const SizedBox(height: 2),
@@ -207,10 +209,76 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                         ],
                       ),
                     ),
-                    if (shotScan != null && shotScan.olderThan30DaysCount > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: GestureDetector(
+                    _IosCircleIconButton(
+                      icon: CupertinoIcons.xmark,
+                      isDark: isDark,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                if (shotScan != null &&
+                    (shotScan.items.isNotEmpty ||
+                        shotScan.olderThan30DaysCount > 0)) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (shotScan.items.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            final swipeItems = items
+                                .map(
+                                  (e) => SwipePhotoItem(
+                                    path: e.path,
+                                    name: e.name,
+                                    sizeBytes: e.sizeBytes,
+                                    modifiedAt: e.modifiedAt,
+                                    albumName: 'Screenshots',
+                                  ),
+                                )
+                                .toList(growable: false);
+                            launchSwipeCleanSession(
+                              context: context,
+                              controller: widget.controller,
+                              cleaner: widget.cleaner,
+                              title: 'Screenshots',
+                              items: swipeItems,
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: c.accentBlue.withValues(alpha: 0.14),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  CupertinoIcons.rectangle_stack,
+                                  size: 13,
+                                  color: c.accentBlue,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Swipe',
+                                  style: _IosTypography.button(
+                                    isDark,
+                                    fontSize: 12,
+                                    color: c.accentBlue,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (shotScan.olderThan30DaysCount > 0)
+                        GestureDetector(
                           onTap: () {
                             HapticFeedback.selectionClick();
                             widget.cleaner.selectScreenshotsOlderThan30Days();
@@ -218,7 +286,7 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 11,
-                              vertical: 7,
+                              vertical: 6,
                             ),
                             decoration: ShapeDecoration(
                               color: c.accentBlue.withValues(alpha: 0.14),
@@ -234,14 +302,9 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                             ),
                           ),
                         ),
-                      ),
-                    _IosCircleIconButton(
-                      icon: CupertinoIcons.xmark,
-                      isDark: isDark,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
 
                 if (result == null || shotScan == null)

@@ -173,6 +173,72 @@ class _AppMediaCleanerSheetState extends State<_AppMediaCleanerSheet> {
                         ],
                       ),
                     ),
+                    if (activeApp != null &&
+                        activeApp.allItems.any(
+                          (e) => AppMediaScanner.isImagePath(e.path),
+                        ))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            final sourceItems = bucketItems.any(
+                                    (e) => AppMediaScanner.isImagePath(e.path))
+                                ? bucketItems
+                                : activeApp.allItems;
+                            final swipeItems = sourceItems
+                                .where(
+                                  (e) => AppMediaScanner.isImagePath(e.path),
+                                )
+                                .map(
+                                  (e) => SwipePhotoItem(
+                                    path: e.path,
+                                    name: e.name,
+                                    sizeBytes: e.sizeBytes,
+                                    modifiedAt: e.modifiedAt,
+                                    albumName: activeApp.displayName,
+                                  ),
+                                )
+                                .toList(growable: false);
+                            launchSwipeCleanSession(
+                              context: context,
+                              controller: widget.controller,
+                              cleaner: widget.cleaner,
+                              title: activeApp.displayName,
+                              items: swipeItems,
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: c.accentBlue.withValues(alpha: 0.14),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  CupertinoIcons.rectangle_stack,
+                                  size: 13,
+                                  color: c.accentBlue,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Swipe',
+                                  style: _IosTypography.button(
+                                    isDark,
+                                    fontSize: 12,
+                                    color: c.accentBlue,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     _IosCircleIconButton(
                       icon: CupertinoIcons.xmark,
                       isDark: isDark,

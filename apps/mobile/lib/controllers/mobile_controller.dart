@@ -50,6 +50,7 @@ class MobileController extends ChangeNotifier {
         CleanerController(
           storageBridge: _bridge,
           storageRootProvider: () => rootStoragePath,
+          swipeReviewedFilePath: p.join(_paths.dataDir, 'swipe_reviewed.json'),
         );
   }
 

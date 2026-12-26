@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +27,9 @@ part 'media_compressor_sheet.dart';
 part 'photo_quality_sheet.dart';
 part 'redundant_archive_sheet.dart';
 part 'screenshot_cleaner_sheet.dart';
+part 'swipe_album_picker_sheet.dart';
+part 'swipe_clean_screen.dart';
+part 'swipe_trash_review_sheet.dart';
 part 'unified_media_grid.dart';
 part 'unified_media_lightbox.dart';
 
