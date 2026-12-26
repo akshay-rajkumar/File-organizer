@@ -130,6 +130,8 @@ class JunkAndClutterScanner {
     final bucketTotals = <StorageMediaBucket, int>{
       for (final b in StorageMediaBucket.values) b: 0,
     };
+    final seenCanonicalFiles = <String>{};
+    final seenCanonicalEmptyDirs = <String>{};
     var filesScanned = 0;
 
     // Post-order recursive walk returning `true` when subtree has zero live
@@ -153,7 +155,8 @@ class JunkAndClutterScanner {
       if (children.isEmpty) {
         if (!isRoot &&
             !CleanerGuard.isStandardRootDirectory(dir.path, rootPath: rootPath) &&
-            !_isThumbnailDir(dir.path)) {
+            !_isThumbnailDir(dir.path) &&
+            seenCanonicalEmptyDirs.add(CleanerGuard.canonicalPathOf(dir.path))) {
           DateTime modifiedAt;
           try {
             modifiedAt = dir.statSync().modified.toUtc();
@@ -212,6 +215,10 @@ class JunkAndClutterScanner {
         }
 
         hasLiveChild = true;
+        final canonicalFile = CleanerGuard.canonicalPathOf(entity.path);
+        if (!seenCanonicalFiles.add(canonicalFile)) {
+          continue;
+        }
         filesScanned++;
         if (filesScanned % 50 == 0) {
           onProgress?.call('Scanning storage', filesScanned);
@@ -342,7 +349,8 @@ class JunkAndClutterScanner {
       if (!hasLiveChild &&
           !isRoot &&
           !CleanerGuard.isStandardRootDirectory(dir.path, rootPath: rootPath) &&
-          !_isThumbnailDir(dir.path)) {
+          !_isThumbnailDir(dir.path) &&
+          seenCanonicalEmptyDirs.add(CleanerGuard.canonicalPathOf(dir.path))) {
         DateTime modifiedAt;
         try {
           modifiedAt = dir.statSync().modified.toUtc();

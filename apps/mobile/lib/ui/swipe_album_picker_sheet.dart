@@ -2,6 +2,332 @@ part of 'ordo_mobile_app.dart';
 
 enum _SwipePickerMode { albums, byMonth }
 
+Future<void> _openSwipeBucket({
+  required BuildContext context,
+  required MobileController controller,
+  required CleanerController cleaner,
+  required SwipeBucket bucket,
+}) async {
+  HapticFeedback.selectionClick();
+  final isDark = controller.isDarkMode;
+  final reduceTransparency = controller.reduceTransparency;
+  final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+
+  var unreviewed = bucket.unreviewedItems(cleaner.swipeReviewedKeys);
+  if (unreviewed.isEmpty) {
+    final reset = await GlassDialog.show<bool>(
+      context: context,
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      settings: c.overlaySettings,
+      title: '${bucket.title} Already Reviewed',
+      message:
+          'All ${CleanerController.pluralize(bucket.items.length, 'photo')} in ${bucket.title} are marked reviewed. Reset progress to swipe again?',
+      actions: [
+        GlassDialogAction(
+          label: 'Cancel',
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        GlassDialogAction(
+          label: 'Review Again',
+          isPrimary: true,
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+      ],
+    );
+    if (reset != true || !context.mounted) return;
+    cleaner.resetSwipeBucketProgress(bucket);
+    unreviewed = bucket.items;
+  }
+
+  if (unreviewed.isEmpty || !context.mounted) return;
+  await launchSwipeCleanSession(
+    context: context,
+    controller: controller,
+    cleaner: cleaner,
+    title: bucket.title,
+    items: unreviewed,
+  );
+}
+
+class _IosSwipeTab extends StatefulWidget {
+  const _IosSwipeTab({
+    super.key,
+    required this.controller,
+    required this.titleController,
+    required this.isActive,
+    this.onOpenSettings,
+  });
+
+  final MobileController controller;
+  final GlassLargeTitleController titleController;
+  final bool isActive;
+  final VoidCallback? onOpenSettings;
+
+  @override
+  State<_IosSwipeTab> createState() => _IosSwipeTabState();
+}
+
+class _IosSwipeTabState extends State<_IosSwipeTab> {
+  _SwipePickerMode _mode = _SwipePickerMode.albums;
+  bool _hasActivated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) {
+      _activateIfNeeded();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_IosSwipeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _activateIfNeeded();
+    }
+  }
+
+  void _activateIfNeeded() {
+    if (_hasActivated) return;
+    _hasActivated = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final cleaner = widget.controller.cleaner;
+      if (widget.controller.hasAllFilesAccess &&
+          cleaner.swipeScanResult == null &&
+          !cleaner.isScanningSwipe) {
+        unawaited(cleaner.scanSwipePhotos());
+      }
+    });
+  }
+
+  Future<void> _openBucket(SwipeBucket bucket) async {
+    await _openSwipeBucket(
+      context: context,
+      controller: widget.controller,
+      cleaner: widget.controller.cleaner,
+      bucket: bucket,
+    );
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cleaner = widget.controller.cleaner;
+    final topPad = MediaQuery.paddingOf(context).top + 48.0;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.controller, cleaner]),
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        final isDark = ctrl.isDarkMode;
+        final reduceTransparency = ctrl.reduceTransparency;
+        final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+        final scanning = cleaner.isScanningSwipe;
+        final scan = cleaner.swipeScanResult;
+        final buckets = scan == null
+            ? const <SwipeBucket>[]
+            : (_mode == _SwipePickerMode.albums
+                ? scan.albumBuckets
+                : scan.monthBuckets);
+
+        return CustomScrollView(
+          controller: widget.titleController.scrollController,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          slivers: [
+            SliverToBoxAdapter(child: SizedBox(height: topPad)),
+            GlassLargeTitle(
+              text: 'Swipe',
+              controller: widget.titleController,
+              fontSize: 32,
+              letterSpacing: -0.8,
+              padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 18, 10),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (ctrl.hasAllFilesAccess && !scanning && scan != null) ...[
+                    _IosCircleIconButton(
+                      icon: CupertinoIcons.refresh,
+                      isDark: isDark,
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        cleaner.scanSwipePhotos(forceRefresh: true);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  _SettingsHeaderButton(
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    onTap: () => widget.onOpenSettings?.call(),
+                  ),
+                ],
+              ),
+            ),
+            if (!ctrl.hasAllFilesAccess)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 128),
+                sliver: SliverToBoxAdapter(
+                  child: _IosGroupedCard(
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'All Files Access Needed',
+                          style: _IosTypography.title(isDark),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Grant All Files Access so Ordo can browse your photo albums for swipe triage locally on your device.',
+                          style: _IosTypography.secondary(isDark),
+                        ),
+                        const SizedBox(height: 16),
+                        _IosPrimarySquircleButton(
+                          label: 'Continue to Settings',
+                          height: 48,
+                          isDark: isDark,
+                          reduceTransparency: reduceTransparency,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            ctrl.showDisclosurePrompt();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 128),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    if (scanning)
+                      _IosGroupedCard(
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 42,
+                        ),
+                        child: Column(
+                          children: [
+                            const CupertinoActivityIndicator(radius: 15),
+                            const SizedBox(height: 14),
+                            Text(
+                              cleaner.swipeScanPhase,
+                              textAlign: TextAlign.center,
+                              style: _IosTypography.secondary(isDark),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (scan == null || scan.allPhotos.isEmpty)
+                      _IosGroupedCard(
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency,
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          children: [
+                            Text(
+                              'No Photos Found',
+                              style: _IosTypography.title(isDark),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'No photos found in Camera, Screenshots, or Media albums.',
+                              textAlign: TextAlign.center,
+                              style: _IosTypography.secondary(isDark),
+                            ),
+                            const SizedBox(height: 16),
+                            _IosPrimarySquircleButton(
+                              label: 'Scan Albums',
+                              height: 48,
+                              isDark: isDark,
+                              reduceTransparency: reduceTransparency,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                cleaner.scanSwipePhotos(forceRefresh: true);
+                              },
+                            ),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          '${scan.totalUnreviewedCount} unreviewed · ${scan.allPhotos.length} total',
+                          style: _IosTypography.secondary(isDark).copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      GlassSegmentedControl(
+                        useOwnLayer: !reduceTransparency,
+                        quality:
+                            reduceTransparency ? GlassQuality.minimal : null,
+                        backgroundColor: reduceTransparency
+                            ? (isDark
+                                ? const Color(0xFF1C1C1E)
+                                : const Color(0xFFE5E5EA))
+                            : null,
+                        selectedTextStyle:
+                            _IosTypography.button(isDark, fontSize: 13),
+                        unselectedTextStyle: _IosTypography.button(
+                          isDark,
+                          fontSize: 13,
+                          color: c.secondaryText,
+                        ),
+                        segments: const [
+                          GlassSegment(label: 'Albums'),
+                          GlassSegment(label: 'By Month'),
+                        ],
+                        selectedIndex: _mode.index,
+                        onSegmentSelected: (idx) {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _mode = _SwipePickerMode.values[idx];
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      GlassGroupedSection(
+                        surfaceStyle: GlassSurfaceStyle.solid,
+                        color: c.cardSurface,
+                        margin: EdgeInsets.zero,
+                        children: [
+                          for (final bucket in buckets)
+                            _SwipeBucketRow(
+                              bucket: bucket,
+                              isDark: isDark,
+                              reduceTransparency: reduceTransparency,
+                              onTap: () => _openBucket(bucket),
+                              onResetProgress: bucket.reviewedCount > 0
+                                  ? () =>
+                                      cleaner.resetSwipeBucketProgress(bucket)
+                                  : null,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 Future<void> showSwipeAlbumPickerSheet({
   required BuildContext context,
   required MobileController controller,
@@ -61,44 +387,11 @@ class _SwipeAlbumPickerSheetBodyState
   }
 
   Future<void> _openBucket(SwipeBucket bucket) async {
-    HapticFeedback.selectionClick();
-    final isDark = widget.controller.isDarkMode;
-    final reduceTransparency = widget.controller.reduceTransparency;
-    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
-
-    var unreviewed = bucket.unreviewedItems(widget.cleaner.swipeReviewedKeys);
-    if (unreviewed.isEmpty) {
-      final reset = await GlassDialog.show<bool>(
-        context: context,
-        quality: reduceTransparency ? GlassQuality.minimal : null,
-        settings: c.overlaySettings,
-        title: '${bucket.title} Already Reviewed',
-        message:
-            'All ${bucket.items.length} photo(s) in ${bucket.title} are marked reviewed. Reset progress to swipe again?',
-        actions: [
-          GlassDialogAction(
-            label: 'Cancel',
-            onPressed: () => Navigator.of(context).pop(false),
-          ),
-          GlassDialogAction(
-            label: 'Review Again',
-            isPrimary: true,
-            onPressed: () => Navigator.of(context).pop(true),
-          ),
-        ],
-      );
-      if (reset != true || !mounted) return;
-      widget.cleaner.resetSwipeBucketProgress(bucket);
-      unreviewed = bucket.items;
-    }
-
-    if (unreviewed.isEmpty || !mounted) return;
-    await launchSwipeCleanSession(
+    await _openSwipeBucket(
       context: context,
       controller: widget.controller,
       cleaner: widget.cleaner,
-      title: bucket.title,
-      items: unreviewed,
+      bucket: bucket,
     );
     if (mounted) {
       setState(() {});
@@ -328,7 +621,7 @@ class _SwipeBucketRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${bucket.items.length} photo(s) · ${CleanerController.formatBytes(bucket.totalBytes)}',
+                    '${CleanerController.pluralize(bucket.items.length, 'photo')} · ${CleanerController.formatBytes(bucket.totalBytes)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: _IosTypography.secondary(isDark).copyWith(

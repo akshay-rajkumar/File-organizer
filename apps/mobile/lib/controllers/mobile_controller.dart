@@ -895,7 +895,7 @@ class MobileController extends ChangeNotifier {
         ..clear()
         ..addAll(plan.actionableOperations.map((op) => op.sourcePath));
       _statusMessage =
-          '${plan.moveCount} move(s), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped.';
+          '${_plural(plan.moveCount, 'move')}, ${_plural(plan.duplicateCount, 'duplicate')}, ${plan.skipCount} skipped.';
       _activeSummary = await _fs.computeDirectorySummary(_targetDirectory);
     } catch (e) {
       _errorMessage = 'Scan failed: $e';
@@ -930,7 +930,7 @@ class MobileController extends ChangeNotifier {
 
     _isExecuting = true;
     _errorMessage = null;
-    _statusMessage = 'Moving $selectedActionableCount file(s)...';
+    _statusMessage = 'Moving ${_plural(selectedActionableCount, 'file')}...';
     notifyListeners();
 
     try {
@@ -944,10 +944,10 @@ class MobileController extends ChangeNotifier {
         selectedSourcePaths: Set<String>.from(_selectedSourcePaths),
       );
       _statusMessage =
-          'Moved ${batch.successCount} file(s), ${batch.failureCount} failed.';
+          'Moved ${_plural(batch.successCount, 'file')}, ${batch.failureCount} failed.';
       if (batch.failureCount > 0) {
         final firstErr = batch.moves.firstWhere((m) => !m.succeeded).errorMessage;
-        _errorMessage = '${batch.failureCount} move(s) failed ($firstErr)';
+        _errorMessage = '${_plural(batch.failureCount, 'move')} failed ($firstErr)';
       }
 
       await _notifyMediaScannerForBatch(batch);
@@ -1055,12 +1055,15 @@ class MobileController extends ChangeNotifier {
     return name.isEmpty ? 'Storage' : name;
   }
 
+  String _plural(int count, String word) =>
+      count == 1 ? '$count $word' : '$count ${word}s';
+
   Future<BatchLog?> undoBatch(String batchId) async {
     _errorMessage = null;
     try {
       final undoLog = await _historyStore.undoBatch(batchId);
       _statusMessage =
-          'Restored ${undoLog.successCount} file(s), ${undoLog.failureCount} failed.';
+          'Restored ${_plural(undoLog.successCount, 'file')}, ${undoLog.failureCount} failed.';
       await _notifyMediaScannerForBatch(undoLog);
       await refreshHistory();
       if (_currentPlan != null && _hasAllFilesAccess) {
@@ -1085,7 +1088,7 @@ class MobileController extends ChangeNotifier {
         _statusMessage = 'Nothing left to undo.';
       } else {
         _statusMessage =
-            'Restored ${undoLog.successCount} file(s), ${undoLog.failureCount} failed.';
+            'Restored ${_plural(undoLog.successCount, 'file')}, ${undoLog.failureCount} failed.';
         await _notifyMediaScannerForBatch(undoLog);
       }
       await refreshHistory();

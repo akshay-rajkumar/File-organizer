@@ -75,9 +75,9 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selected.length} Screenshot(s)?',
+      title: 'Delete ${CleanerController.pluralize(selected.length, 'Screenshot')}?',
       message:
-          'Permanently delete ${selected.length} screenshot(s) (${CleanerController.formatBytes(totalBytes)})? Permanent deletion cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selected.length, 'screenshot')} (${CleanerController.formatBytes(totalBytes)})? Permanent deletion cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -184,7 +184,7 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Smart Screenshots',
+                            'Screenshots',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: _IosTypography.title(isDark),
@@ -196,7 +196,7 @@ class _ScreenshotCleanerSheetState extends State<_ScreenshotCleanerSheet> {
                             child: Text(
                               shotScan == null
                                   ? 'Run Scan Storage first'
-                                  : '${shotScan.items.length} screenshot(s) · ${CleanerController.formatBytes(shotScan.totalBytes)}',
+                                  : '${CleanerController.pluralize(shotScan.items.length, 'screenshot')} · ${CleanerController.formatBytes(shotScan.totalBytes)}',
                               maxLines: 1,
                               softWrap: false,
                               style: _IosTypography.secondary(isDark).copyWith(
@@ -516,7 +516,7 @@ class _ScreenshotSectionHeader extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              '${title.toUpperCase()} ($count · ${CleanerController.formatBytes(totalBytes)})',
+              '${title.toUpperCase()} (${CleanerController.formatCount(count)} · ${CleanerController.formatBytes(totalBytes)})',
               style: _IosTypography.microLabel(isDark),
             ),
           ),

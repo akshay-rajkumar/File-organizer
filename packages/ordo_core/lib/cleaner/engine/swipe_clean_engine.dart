@@ -131,12 +131,7 @@ class SwipePhotoScanner {
         final ext = name.substring(dot + 1).toLowerCase();
         if (!imageExtensions.contains(ext)) continue;
 
-        String canonical;
-        try {
-          canonical = File(entity.path).resolveSymbolicLinksSync();
-        } on FileSystemException {
-          canonical = p.posix.normalize(entity.path.replaceAll('\\', '/'));
-        }
+        final canonical = CleanerGuard.canonicalPathOf(entity.path);
         if (!seenCanonical.add(canonical)) continue;
 
         scanned++;
@@ -176,7 +171,14 @@ class SwipePhotoScanner {
     Set<String> reviewedKeys = const {},
     Duration scanDuration = Duration.zero,
   }) {
-    final sortedAll = List<SwipePhotoItem>.from(rawPhotos)
+    final seenPaths = <String>{};
+    final deduped = <SwipePhotoItem>[];
+    for (final photo in rawPhotos) {
+      if (seenPaths.add(CleanerGuard.canonicalPathOf(photo.path))) {
+        deduped.add(photo);
+      }
+    }
+    final sortedAll = deduped
       ..sort((a, b) {
         final timeCmp = b.modifiedAt.compareTo(a.modifiedAt);
         if (timeCmp != 0) return timeCmp;

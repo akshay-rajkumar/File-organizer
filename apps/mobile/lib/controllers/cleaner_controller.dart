@@ -668,26 +668,33 @@ class CleanerController extends ChangeNotifier {
   }
 
   void _pruneDeletedPaths(Set<String> deleted) {
-    _selectedPaths.removeAll(deleted);
+    final deletedNorm = {
+      for (final raw in deleted) p.posix.normalize(raw.replaceAll('\\', '/')),
+    };
+    bool isDeletedPath(String path) =>
+        deleted.contains(path) ||
+        deletedNorm.contains(p.posix.normalize(path.replaceAll('\\', '/')));
+
+    _selectedPaths.removeWhere(isDeletedPath);
     final raw = _rawScanResult;
     if (raw != null) {
       final newJunk = raw.junkItems
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
       final newApks = raw.apkItems
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
       final newEmpty = raw.emptyFolders
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
       final newLarge = raw.largeFiles
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
 
       final newGroups = <DuplicateGroup>[];
       for (final group in raw.duplicateGroups) {
         final remaining = group.files
-            .where((e) => !deleted.contains(e.path))
+            .where((e) => !isDeletedPath(e.path))
             .toList(growable: false);
         if (remaining.length >= 2) {
           newGroups.add(
@@ -703,7 +710,7 @@ class CleanerController extends ChangeNotifier {
       final newWhatsApp = <String, List<CleanableItem>>{};
       for (final entry in raw.whatsappBuckets.entries) {
         final remaining = entry.value
-            .where((e) => !deleted.contains(e.path))
+            .where((e) => !isDeletedPath(e.path))
             .toList(growable: false);
         if (remaining.isNotEmpty) {
           newWhatsApp[entry.key] = remaining;
@@ -732,17 +739,21 @@ class CleanerController extends ChangeNotifier {
         _rawPhotoQualityResult?.removeDeletedPaths(deleted);
     if (_compressibleVideos != null) {
       _compressibleVideos = _compressibleVideos!
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
     }
     if (_compressiblePhotos != null) {
       _compressiblePhotos = _compressiblePhotos!
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
     }
     if (_swipeReviewedKeys.isNotEmpty) {
       final beforeCount = _swipeReviewedKeys.length;
-      _swipeReviewedKeys.removeWhere((k) => deleted.any((d) => k.startsWith('$d|')));
+      _swipeReviewedKeys.removeWhere((k) {
+        final sep = k.indexOf('|');
+        final keyPath = sep >= 0 ? k.substring(0, sep) : k;
+        return isDeletedPath(keyPath);
+      });
       if (_swipeReviewedKeys.length != beforeCount) {
         unawaited(
           _swipeCheckpointStore?.save(_swipeReviewedKeys) ?? Future<void>.value(),
@@ -752,7 +763,7 @@ class CleanerController extends ChangeNotifier {
     final swipe = _swipeScanResult;
     if (swipe != null) {
       final remainingPhotos = swipe.allPhotos
-          .where((e) => !deleted.contains(e.path))
+          .where((e) => !isDeletedPath(e.path))
           .toList(growable: false);
       _swipeScanResult = SwipePhotoScanner.buildResultFromPhotos(
         remainingPhotos,
@@ -1241,6 +1252,24 @@ class CleanerController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  static String formatCount(int count) {
+    final negative = count < 0;
+    final digits = count.abs().toString();
+    if (digits.length <= 3) return negative ? '-$digits' : digits;
+    final buf = StringBuffer();
+    if (negative) buf.write('-');
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
+      buf.write(digits[i]);
+    }
+    return buf.toString();
+  }
+
+  static String pluralize(int count, String singular, [String? plural]) {
+    final word = count == 1 ? singular : (plural ?? '${singular}s');
+    return '${formatCount(count)} $word';
   }
 
   static String formatBytes(int bytes) {

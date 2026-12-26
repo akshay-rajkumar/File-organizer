@@ -148,15 +148,39 @@ class CleanerGuard {
     return false;
   }
 
+  /// Resolves [rawPath] to its canonical path by following symbolic links
+  /// safely and normalizing separators, falling back to normalized POSIX path
+  /// if the entity does not exist or cannot be resolved.
+  static String canonicalPathOf(String rawPath) {
+    final norm = p.posix.normalize(rawPath.replaceAll('\\', '/'));
+    try {
+      return p.posix.normalize(
+        File(rawPath).resolveSymbolicLinksSync().replaceAll('\\', '/'),
+      );
+    } on FileSystemException {
+      try {
+        return p.posix.normalize(
+          Directory(rawPath).resolveSymbolicLinksSync().replaceAll('\\', '/'),
+        );
+      } on FileSystemException {
+        return norm;
+      }
+    }
+  }
+
   /// Resolves standard user-visible folders (`Download`, `Documents`,
-  /// `Pictures`, `Movies`, `Music`, `DCIM`) under [rootPath]. Falls back to
-  /// `[rootPath]` directly when running against a standalone test directory.
+  /// `Pictures`, `Movies`, `Music`, `DCIM`) under [rootPath], deduplicating
+  /// symlinked roots cleanly. Falls back to `[rootPath]` when running against
+  /// a standalone test directory.
   static List<String> resolveUserVisibleRoots(String rootPath) {
     final found = <String>[];
+    final seenRoots = <String>{};
     for (final name in userVisibleFolderNames) {
       final candidate = p.join(rootPath, name);
       if (!isProtectedPath(candidate) && Directory(candidate).existsSync()) {
-        found.add(candidate);
+        if (seenRoots.add(canonicalPathOf(candidate))) {
+          found.add(candidate);
+        }
       }
     }
     if (found.isNotEmpty) return found;

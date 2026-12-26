@@ -131,7 +131,7 @@ class _MediaCompressorSheetState extends State<_MediaCompressorSheet> {
                           Text(
                             loading
                                 ? 'Finding heavy videos & photos...'
-                                : '${videos.length} heavy video(s) · ${photos.length} heavy photo(s)',
+                                : '${CleanerController.pluralize(videos.length, 'heavy video')} · ${CleanerController.pluralize(photos.length, 'heavy photo')}',
                             style: _IosTypography.secondary(isDark).copyWith(
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
@@ -490,7 +490,7 @@ class _CompressionOptionsBodyState extends State<_CompressionOptionsBody> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${widget.items.length} item(s) · ${CleanerController.formatBytes(totalBytes)}',
+                      '${CleanerController.pluralize(widget.items.length, 'item')} · ${CleanerController.formatBytes(totalBytes)}',
                       style: _IosTypography.secondary(isDark).copyWith(
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),

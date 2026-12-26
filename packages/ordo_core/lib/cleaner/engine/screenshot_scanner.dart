@@ -59,16 +59,9 @@ class ScreenshotScanner {
         ];
 
     final seenCanonical = <String>{};
+    final seenDirs = <String>{};
     final items = <ScreenshotItem>[];
     var scannedCount = 0;
-
-    String canonicalKey(File file) {
-      try {
-        return file.resolveSymbolicLinksSync();
-      } on FileSystemException {
-        return p.posix.normalize(file.path.replaceAll('\\', '/'));
-      }
-    }
 
     ScreenshotAgeBucket bucketFor(DateTime modifiedUtc) {
       final age = guard.now.difference(modifiedUtc);
@@ -111,8 +104,7 @@ class ScreenshotScanner {
       final modifiedUtc = stat.modified.toUtc();
       if (guard.isTooRecent(modifiedUtc)) return;
 
-      final file = File(entity.path);
-      final key = canonicalKey(file);
+      final key = CleanerGuard.canonicalPathOf(entity.path);
       if (!seenCanonical.add(key)) return;
 
       scannedCount++;
@@ -137,6 +129,7 @@ class ScreenshotScanner {
       if (CleanerGuard.isProtectedPath(dir.path)) return;
       final dirName = p.basename(dir.path);
       if (dirName.startsWith('.')) return;
+      if (!seenDirs.add(CleanerGuard.canonicalPathOf(dir.path))) return;
 
       List<FileSystemEntity> children;
       try {

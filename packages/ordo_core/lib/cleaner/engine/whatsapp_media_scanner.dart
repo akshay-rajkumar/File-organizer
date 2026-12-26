@@ -86,19 +86,30 @@ class WhatsAppMediaScanner {
 
         if (stat.type == FileSystemEntityType.link) continue;
         if (stat.type == FileSystemEntityType.directory) {
-          if (recursive && name != 'Private') {
+          final lowerDir = name.toLowerCase();
+          if (recursive &&
+              !name.startsWith('.') &&
+              lowerDir != 'private' &&
+              lowerDir != 'sent' &&
+              lowerDir != '.statuses' &&
+              lowerDir != '.links' &&
+              lowerDir != '.shared') {
             scanFolder(entity.path, bucket: bucket, recursive: true);
           }
           continue;
         }
         if (stat.type != FileSystemEntityType.file) continue;
-        if (name.startsWith('.')) continue;
+        if (name.startsWith('.') ||
+            name.startsWith('.trashed-') ||
+            name.toLowerCase() == 'thumbs.db') {
+          continue;
+        }
 
         final modifiedUtc = stat.modified.toUtc();
         if (guard.isTooRecent(modifiedUtc)) continue;
 
-        final normPath = p.posix.normalize(entity.path.replaceAll('\\', '/'));
-        if (!seenPaths.add(normPath)) continue;
+        final canonPath = CleanerGuard.canonicalPathOf(entity.path);
+        if (!seenPaths.add(canonPath)) continue;
 
         count++;
         if (count % 50 == 0) {

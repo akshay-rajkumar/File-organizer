@@ -59,8 +59,8 @@ class LargeFilesScanner {
         final name = p.basename(entity.path);
         if (name.startsWith('.')) continue;
 
-        final normPath = p.posix.normalize(entity.path.replaceAll('\\', '/'));
-        if (!seenPaths.add(normPath)) continue;
+        final canonicalPath = CleanerGuard.canonicalPathOf(entity.path);
+        if (!seenPaths.add(canonicalPath)) continue;
 
         count++;
         if (count % 50 == 0) {

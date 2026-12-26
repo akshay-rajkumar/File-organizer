@@ -153,8 +153,8 @@ class RedundantArchiveScanner {
       if (candidateArchives.isNotEmpty && siblingDirs.isNotEmpty) {
         for (final arch in candidateArchives) {
           if (isCancelled?.call() == true) return;
-          final normPath = p.posix.normalize(arch.file.path.replaceAll('\\', '/'));
-          if (!seenArchives.add(normPath)) continue;
+          final canonicalPath = CleanerGuard.canonicalPathOf(arch.file.path);
+          if (!seenArchives.add(canonicalPath)) continue;
 
           final stemLower = arch.stem.toLowerCase();
           final stemNorm = _normalizeVariant(arch.stem);

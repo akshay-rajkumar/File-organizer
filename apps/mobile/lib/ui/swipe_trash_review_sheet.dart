@@ -63,9 +63,9 @@ class _SwipeTrashReviewSheetBodyState
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selectedItems.length} Photo(s)?',
+      title: 'Delete ${CleanerController.pluralize(selectedItems.length, 'Photo')}?',
       message:
-          'Permanently delete ${selectedItems.length} photo(s) (${CleanerController.formatBytes(totalBytes)}) from storage? Permanent deletion cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selectedItems.length, 'photo')} (${CleanerController.formatBytes(totalBytes)}) from storage? Permanent deletion cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',

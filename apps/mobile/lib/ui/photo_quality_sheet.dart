@@ -41,9 +41,9 @@ class _PhotoQualitySheetState extends State<_PhotoQualitySheet> {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selectedItems.length} Photo(s)?',
+      title: 'Delete ${CleanerController.pluralize(selectedItems.length, 'Photo')}?',
       message:
-          'Permanently delete ${selectedItems.length} selected photo(s) (${CleanerController.formatBytes(totalBytes)})? Deleted photos cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selectedItems.length, 'selected photo')} (${CleanerController.formatBytes(totalBytes)})? Deleted photos cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -204,7 +204,7 @@ class _PhotoQualitySheetState extends State<_PhotoQualitySheet> {
                                   ? widget.cleaner.photoScanPhase
                                   : result == null
                                       ? 'Scan photos locally on-device'
-                                      : '$similarCount similar group(s) · $blurryCount blurry · ${CleanerController.formatBytes(result.totalSimilarReclaimableBytes + result.totalBlurryBytes)} reclaimable',
+                                      : '${CleanerController.pluralize(similarCount, 'similar group')} · ${CleanerController.formatCount(blurryCount)} blurry · ${CleanerController.formatBytes(result.totalSimilarReclaimableBytes + result.totalBlurryBytes)} reclaimable',
                               maxLines: 1,
                               softWrap: false,
                               style: _IosTypography.secondary(isDark).copyWith(

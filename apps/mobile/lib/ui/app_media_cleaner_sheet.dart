@@ -30,9 +30,9 @@ class _AppMediaCleanerSheetState extends State<_AppMediaCleanerSheet> {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selectedItems.length} Media Item(s)?',
+      title: 'Delete ${CleanerController.pluralize(selectedItems.length, 'Media Item')}?',
       message:
-          'Permanently delete ${selectedItems.length} file(s) (${CleanerController.formatBytes(totalBytes)})? Deleted files cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selectedItems.length, 'file')} (${CleanerController.formatBytes(totalBytes)})? Deleted files cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -161,7 +161,9 @@ class _AppMediaCleanerSheetState extends State<_AppMediaCleanerSheet> {
                           Text(
                             appScan == null
                                 ? 'Run Scan Storage first'
-                                : '${appScan.totalItemCount} file(s) · ${CleanerController.formatBytes(appScan.totalBytes)}',
+                                : activeApp == null
+                                    ? 'No app media found'
+                                    : '${activeApp.displayName} · ${CleanerController.pluralize(activeApp.totalItemCount, 'file')} · ${CleanerController.formatBytes(activeApp.totalBytes)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: _IosTypography.secondary(isDark).copyWith(
@@ -316,7 +318,7 @@ class _AppMediaCleanerSheetState extends State<_AppMediaCleanerSheet> {
                               ),
                               child: Center(
                                 child: Text(
-                                  '${app.displayName} (${app.totalItemCount})',
+                                  '${app.displayName} (${CleanerController.formatCount(app.totalItemCount)})',
                                   style: _IosTypography.button(
                                     isDark,
                                     fontSize: 12.5,
@@ -362,7 +364,7 @@ class _AppMediaCleanerSheetState extends State<_AppMediaCleanerSheet> {
                               ),
                               child: Center(
                                 child: Text(
-                                  '${bucketType.label} (${activeApp.buckets[bucketType]!.length})',
+                                  '${bucketType.label} (${CleanerController.formatCount(activeApp.buckets[bucketType]!.length)})',
                                   style: _IosTypography.button(
                                     isDark,
                                     fontSize: 12,

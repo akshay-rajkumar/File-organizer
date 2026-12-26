@@ -63,6 +63,21 @@ class AppMediaScanner {
 
   static bool isVideoPath(String path) => videoExtensions.contains(_extOf(path));
 
+  static const Set<String> _ignoredSubdirNames = {
+    'private',
+    'sent',
+    '.statuses',
+    '.links',
+    '.shared',
+  };
+
+  static const Set<String> _ignoredCacheExtensions = {
+    'nomedia',
+    'tmp',
+    'temp',
+    'bak',
+  };
+
   static bool isAudioPath(String path) => audioExtensions.contains(_extOf(path));
 
   static String _extOf(String path) {
@@ -114,10 +129,10 @@ class AppMediaScanner {
 
         if (stat.type == FileSystemEntityType.link) continue;
         if (stat.type == FileSystemEntityType.directory) {
+          final lowerDir = name.toLowerCase();
           if (recursive &&
               !name.startsWith('.') &&
-              name != 'Private' &&
-              name != 'Sent') {
+              !_ignoredSubdirNames.contains(lowerDir)) {
             collectDirectory(
               dirPath: entity.path,
               fixedBucket: fixedBucket,
@@ -129,7 +144,14 @@ class AppMediaScanner {
           continue;
         }
         if (stat.type != FileSystemEntityType.file) continue;
-        if (name.startsWith('.') || name.startsWith('.trashed-')) continue;
+        final lowerName = name.toLowerCase();
+        if (name.startsWith('.') ||
+            name.startsWith('.trashed-') ||
+            lowerName == 'thumbs.db') {
+          continue;
+        }
+        final ext = _extOf(entity.path);
+        if (_ignoredCacheExtensions.contains(ext)) continue;
 
         final modifiedUtc = stat.modified.toUtc();
         if (guard.isTooRecent(modifiedUtc)) continue;
@@ -138,7 +160,6 @@ class AppMediaScanner {
         if (fixedBucket != null) {
           bucket = fixedBucket;
         } else {
-          final ext = _extOf(entity.path);
           if (imageExtensions.contains(ext)) {
             bucket = AppMediaBucketType.images;
           } else if (videoExtensions.contains(ext)) {
@@ -153,8 +174,8 @@ class AppMediaScanner {
         }
         if (bucket == null) continue;
 
-        final normPath = p.posix.normalize(entity.path.replaceAll('\\', '/'));
-        if (!globalSeenPaths.add(normPath)) continue;
+        final canonicalPath = CleanerGuard.canonicalPathOf(entity.path);
+        if (!globalSeenPaths.add(canonicalPath)) continue;
 
         totalInspected++;
         if (totalInspected % 50 == 0) {

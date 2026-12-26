@@ -141,24 +141,35 @@ void main() {
     expect(find.text('Organize'), findsWidgets);
     expect(find.text('Clean'), findsWidgets);
     expect(find.text('History'), findsWidgets);
-    expect(find.text('Rules & AI'), findsWidgets);
+    expect(find.text('Swipe'), findsWidgets);
+    expect(find.text('Rules & AI'), findsNothing);
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('Scan & Preview'), findsOneWidget);
 
-    // Verify compact Organize header alignment & top-right AI glass pill + popover
+    // Verify compact Organize header alignment, top-right AI glass pill + Settings icon
     final organizeTitleBox = tester.getTopLeft(find.text('Organize').first);
     final aiPillBox = tester.getTopLeft(find.text('AI'));
+    final settingsBtn = find.descendant(
+      of: find.byKey(const ValueKey('tab_organize')),
+      matching: find.bySemanticsLabel('Settings'),
+    );
+    expect(settingsBtn, findsOneWidget);
+    final settingsBtnBox = tester.getTopLeft(settingsBtn);
     expect(organizeTitleBox.dy, lessThan(40));
     expect((aiPillBox.dy - organizeTitleBox.dy).abs(), lessThan(24));
+    expect(settingsBtnBox.dx, greaterThan(aiPillBox.dx));
 
     await tester.tap(find.text('AI'));
     await tester.pumpAndSettle();
     expect(find.text('AI Smart Sort'), findsOneWidget);
     expect(find.text('AI Auto-Rename'), findsOneWidget);
     expect(find.text('Configure AI Settings'), findsOneWidget);
-    await tester.tapAt(const Offset(20, 400));
+    await tester.tap(find.text('Configure AI Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('AI Smart Sort'), findsNothing);
+    expect(find.text('Rules & AI'), findsWidgets);
+    await tester.tap(find.bySemanticsLabel('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rules & AI'), findsNothing);
 
     // Verify Liquid Glass Archive pull-down menu
     await tester.tap(find.text('Archive: Off'));
@@ -230,9 +241,14 @@ void main() {
       isTrue,
     );
 
-    // 5. Settings: HTTPS enforcement, KeyStore isolation, Reduce Transparency & Light Mode
-    await tester.tap(find.text('Rules & AI').first);
+    // 5. Settings: Open via top-right Settings icon, verify HTTPS enforcement, KeyStore isolation, Reduce Transparency & Light Mode
+    final historySettingsBtn = find.descendant(
+      of: find.byKey(const ValueKey('tab_history')),
+      matching: find.bySemanticsLabel('Settings'),
+    );
+    await tester.tap(historySettingsBtn);
     await tester.pumpAndSettle();
+    expect(find.text('Rules & AI'), findsWidgets);
 
     await tester.enterText(
       find.byType(GlassTextField).first,
@@ -283,6 +299,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.isDarkMode, isFalse);
     expect(controller.glassThemeData.brightness, Brightness.light);
+
+    // Pop back cleanly via top-left Back button
+    await tester.tap(find.bySemanticsLabel('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rules & AI'), findsNothing);
   });
 
   testWidgets('Storage Cleaner tab: isolate scan, Keep-Oldest invariant, irreversible delete dialog & system cache shortcut', (tester) async {
@@ -416,11 +437,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Scan Storage'), findsOneWidget);
-    expect(find.text('Junk, Temp & Empty Folders'), findsOneWidget);
-    expect(find.text('Duplicate Files (SHA-256)'), findsOneWidget);
+    expect(find.text('QUICK CLEANUP'), findsOneWidget);
+    expect(find.text('Junk & Empty Folders'), findsOneWidget);
+    expect(find.text('Duplicate Files'), findsOneWidget);
     expect(find.text('WhatsApp & App Media'), findsOneWidget);
 
-    // Trigger system app cache shortcut (scroll into view below new v1.1/v1.2 rows)
+    // Trigger system app cache shortcut (scroll into view under SYSTEM UTILITIES)
     final cleanScrollable = find.descendant(
       of: find.byKey(const ValueKey('tab_clean')),
       matching: find.byType(Scrollable),
@@ -431,6 +453,9 @@ void main() {
       scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
+    expect(find.text('PHOTOS & MEDIA'), findsOneWidget);
+    expect(find.text('FILES & INSTALLERS'), findsOneWidget);
+    expect(find.text('SYSTEM UTILITIES'), findsOneWidget);
     expect(find.text('Review App Caches'), findsOneWidget);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
@@ -438,7 +463,7 @@ void main() {
 
     // Scroll back up & run Isolate storage scan
     await tester.scrollUntilVisible(
-      find.text('Junk, Temp & Empty Folders'),
+      find.text('Junk & Empty Folders'),
       -200,
       scrollable: cleanScrollable,
     );
@@ -452,7 +477,7 @@ void main() {
     expect(controller.cleaner.scanResult!.whatsappItemCount, 1);
 
     // Open Junk review sheet -> confirm dialog -> Delete via iOS Progress HUD
-    await tester.tap(find.text('Junk, Temp & Empty Folders'));
+    await tester.tap(find.text('Junk & Empty Folders'));
     await tester.pumpAndSettle();
     expect(find.text('old_temp.tmp'), findsOneWidget);
     await tester.tap(find.textContaining('Delete Selected'));
@@ -486,7 +511,7 @@ void main() {
     expect(deletedNotified, contains(junkFile.path));
 
     // Open Duplicate Files sheet -> test Keep Oldest invariant
-    await tester.tap(find.text('Duplicate Files (SHA-256)'));
+    await tester.tap(find.text('Duplicate Files'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(GlassSwitch).first);
@@ -819,23 +844,21 @@ void main() {
     await tester.runAsync(() => controller.cleaner.startScan());
     await tester.pumpAndSettle();
 
-    expect(find.text('Explore Folder Space'), findsOneWidget);
-    expect(find.text('Smart Screenshots'), findsOneWidget);
-    expect(find.text('1 older than 30d'), findsOneWidget);
-
     final cleanScrollable = find.descendant(
       of: find.byKey(const ValueKey('tab_clean')),
       matching: find.byType(Scrollable),
     );
 
-    // 1. Smart Screenshots -> Select > 30 Days -> Delete via HUD
+    // 1. Screenshots -> Select > 30 Days -> Delete via HUD
     await tester.scrollUntilVisible(
-      find.text('Smart Screenshots'),
+      find.text('Screenshots'),
       200,
       scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Smart Screenshots'));
+    expect(find.text('Screenshots'), findsOneWidget);
+    expect(find.text('1 older than 30d'), findsOneWidget);
+    await tester.tap(find.text('Screenshots'));
     await tester.pumpAndSettle();
 
     final imgs = tester.widgetList<Image>(find.byType(Image)).toList();
@@ -877,14 +900,14 @@ void main() {
     await tester.tap(find.byIcon(CupertinoIcons.xmark).first);
     await tester.pumpAndSettle();
 
-    // 2. Redundant Archives -> Select Exact Matches -> Delete exact archive safely
+    // 2. Extracted Archives -> Select Exact Matches -> Delete exact archive safely
     await tester.scrollUntilVisible(
-      find.text('Redundant Archives'),
+      find.text('Extracted Archives'),
       200,
       scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Redundant Archives'));
+    await tester.tap(find.text('Extracted Archives'));
     await tester.pumpAndSettle();
     expect(find.text('Partial match · verify folder'), findsOneWidget);
 
@@ -1150,6 +1173,16 @@ void main() {
 
     expect(find.text('WhatsApp (3)'), findsOneWidget);
     expect(find.text('Telegram (1)'), findsOneWidget);
+    expect(find.textContaining('WhatsApp · 3 files'), findsOneWidget);
+
+    // Verify switching app pills updates the header subtitle dynamically
+    await tester.tap(find.text('Telegram (1)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Telegram · 1 file'), findsOneWidget);
+
+    await tester.tap(find.text('WhatsApp (3)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('WhatsApp · 3 files'), findsOneWidget);
 
     // Switch to Documents bucket & invoke side ... menu -> Open With
     await tester.ensureVisible(find.text('Documents (1)'));
@@ -1679,6 +1712,10 @@ void main() {
     await tester.pumpWidget(OrdoMobileApp(controller: controller));
     await tester.pumpAndSettle();
 
+    // Swipe scanner must stay lazy (zero scan on startup before visiting Swipe tab)
+    expect(controller.cleaner.swipeScanResult, isNull);
+
+    // Verify Clean tab was decluttered (redundant Swipe Clean Photos row removed)
     await tester.tap(find.text('Clean').first);
     await tester.pumpAndSettle();
 
@@ -1692,9 +1729,14 @@ void main() {
       scrollable: cleanScrollable,
     );
     await tester.pumpAndSettle();
+    expect(find.text('Swipe Clean Photos'), findsNothing);
 
-    // Open Swipe Clean Photos picker
-    await tester.tap(find.text('Swipe Clean Photos'));
+    // Switch to the bottom Swipe tab (lazy scan initializes on first visit)
+    final swipeTabBarItem = find.descendant(
+      of: find.byType(GlassTabBar),
+      matching: find.text('Swipe'),
+    );
+    await tester.tap(swipeTabBarItem.first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     for (var i = 0;

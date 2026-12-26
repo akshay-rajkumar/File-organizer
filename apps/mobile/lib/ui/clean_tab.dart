@@ -15,10 +15,12 @@ class _IosCleanTab extends StatelessWidget {
     super.key,
     required this.controller,
     required this.titleController,
+    this.onOpenSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -47,14 +49,25 @@ class _IosCleanTab extends StatelessWidget {
               fontSize: 32,
               letterSpacing: -0.8,
               padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 18, 10),
-              trailing: controller.hasAllFilesAccess
-                  ? _IosCircleIconButton(
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (controller.hasAllFilesAccess) ...[
+                    _IosCircleIconButton(
                       icon: CupertinoIcons.arrow_clockwise,
                       isDark: isDark,
                       onPressed:
                           cleaner.isScanning ? () {} : cleaner.startScan,
-                    )
-                  : null,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  _SettingsHeaderButton(
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    onTap: () => onOpenSettings?.call(),
+                  ),
+                ],
+              ),
             ),
             if (!controller.hasAllFilesAccess)
               SliverPadding(
@@ -136,16 +149,14 @@ class _IosCleanTab extends StatelessWidget {
                       ),
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 8),
+                      padding: const EdgeInsets.only(left: 4, bottom: 7),
                       child: Text(
-                        'STORAGE CLUTTER & TOOLS',
+                        'QUICK CLEANUP',
                         style: _IosTypography.microLabel(isDark),
                       ),
                     ),
-
-                    // 2. Interactive Cleaner Category Cards
                     RepaintBoundary(
                       child: GlassGroupedSection(
                         surfaceStyle: GlassSurfaceStyle.solid,
@@ -158,43 +169,13 @@ class _IosCleanTab extends StatelessWidget {
                             reduceTransparency: reduceTransparency,
                             icon: CupertinoIcons.trash_fill,
                             badgeColor: const Color(0xFFFF9F0A),
-                            title: 'Junk, Temp & Empty Folders',
+                            title: 'Junk & Empty Folders',
                             subtitle: result == null
-                                ? 'Temporary files, thumbnails, empty folders'
-                                : '${result.junkItems.length + result.emptyFolders.length} item(s) · ${CleanerController.formatBytes(result.junkReclaimableBytes)}',
+                                ? 'Temporary files, thumbnails & empty folders'
+                                : '${CleanerController.pluralize(result.junkItems.length + result.emptyFolders.length, 'item')} · ${CleanerController.formatBytes(result.junkReclaimableBytes)}',
                             onTap: () => _openReviewSheet(
                               context,
                               _CleanReviewKind.junkAndEmpty,
-                            ),
-                          ),
-                          _buildCategoryTile(
-                            context: context,
-                            isDark: isDark,
-                            reduceTransparency: reduceTransparency,
-                            icon: CupertinoIcons.cube_box_fill,
-                            badgeColor: const Color(0xFF30D158),
-                            title: 'Obsolete APK Installers',
-                            subtitle: result == null
-                                ? 'Uninstalled .apk & .apks packages'
-                                : '${result.apkItems.length} installer(s) · ${CleanerController.formatBytes(result.apkReclaimableBytes)}',
-                            onTap: () => _openReviewSheet(
-                              context,
-                              _CleanReviewKind.obsoleteApks,
-                            ),
-                          ),
-                          _buildCategoryTile(
-                            context: context,
-                            isDark: isDark,
-                            reduceTransparency: reduceTransparency,
-                            icon: CupertinoIcons.doc_on_doc_fill,
-                            badgeColor: const Color(0xFF0A84FF),
-                            title: 'Duplicate Files (SHA-256)',
-                            subtitle: result == null
-                                ? 'Exact byte-identical copies'
-                                : '${result.duplicateGroups.length} group(s) · ${CleanerController.formatBytes(result.duplicateReclaimableBytes)} reclaimable',
-                            onTap: () => _openReviewSheet(
-                              context,
-                              _CleanReviewKind.duplicates,
                             ),
                           ),
                           _buildCategoryTile(
@@ -205,11 +186,26 @@ class _IosCleanTab extends StatelessWidget {
                             badgeColor: const Color(0xFFBF5AF2),
                             title: 'Large Files',
                             subtitle: result == null
-                                ? 'Files over ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB'
-                                : '${result.largeFiles.length} file(s) (>= ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB) · ${CleanerController.formatBytes(result.largeFiles.fold<int>(0, (s, e) => s + e.sizeBytes))}',
+                                ? 'Videos and files over ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB'
+                                : '${CleanerController.pluralize(result.largeFiles.length, 'file')} (≥ ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB) · ${CleanerController.formatBytes(result.largeFiles.fold<int>(0, (s, e) => s + e.sizeBytes))}',
                             onTap: () => _openReviewSheet(
                               context,
                               _CleanReviewKind.largeFiles,
+                            ),
+                          ),
+                          _buildCategoryTile(
+                            context: context,
+                            isDark: isDark,
+                            reduceTransparency: reduceTransparency,
+                            icon: CupertinoIcons.doc_on_doc_fill,
+                            badgeColor: const Color(0xFF0A84FF),
+                            title: 'Duplicate Files',
+                            subtitle: result == null
+                                ? 'Exact copies wasting storage'
+                                : '${CleanerController.pluralize(result.duplicateGroups.length, 'group')} · ${CleanerController.formatBytes(result.duplicateReclaimableBytes)} reclaimable',
+                            onTap: () => _openReviewSheet(
+                              context,
+                              _CleanReviewKind.duplicates,
                             ),
                           ),
                           _buildCategoryTile(
@@ -222,7 +218,7 @@ class _IosCleanTab extends StatelessWidget {
                             subtitle: () {
                               final appScan = result?.appMediaScan;
                               if (result == null) {
-                                return 'WhatsApp, Telegram, Instagram & app media';
+                                return 'WhatsApp, Instagram, Telegram & downloads';
                               }
                               if (appScan != null && appScan.apps.isNotEmpty) {
                                 final names = appScan.apps
@@ -232,15 +228,33 @@ class _IosCleanTab extends StatelessWidget {
                                 final more = appScan.apps.length > 2
                                     ? ' +${appScan.apps.length - 2}'
                                     : '';
-                                return '$names$more · ${appScan.totalItemCount} item(s) · ${CleanerController.formatBytes(appScan.totalBytes)}';
+                                return '$names$more · ${CleanerController.pluralize(appScan.totalItemCount, 'file')} · ${CleanerController.formatBytes(appScan.totalBytes)}';
                               }
                               if (result.whatsappBuckets.isNotEmpty) {
-                                return '${result.whatsappItemCount} item(s) · ${CleanerController.formatBytes(result.whatsappReclaimableBytes)}';
+                                return '${CleanerController.pluralize(result.whatsappItemCount, 'file')} · ${CleanerController.formatBytes(result.whatsappReclaimableBytes)}';
                               }
                               return 'No app media folders found';
                             }(),
                             onTap: () => _openAppMediaSheet(context),
                           ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 7),
+                      child: Text(
+                        'PHOTOS & MEDIA',
+                        style: _IosTypography.microLabel(isDark),
+                      ),
+                    ),
+                    RepaintBoundary(
+                      child: GlassGroupedSection(
+                        surfaceStyle: GlassSurfaceStyle.solid,
+                        color: c.cardSurface,
+                        margin: EdgeInsets.zero,
+                        children: [
                           Builder(
                             builder: (_) {
                               final shotScan = cleaner.screenshotScan;
@@ -250,16 +264,20 @@ class _IosCleanTab extends StatelessWidget {
                                   color: Color(0xFFFF375F),
                                 ),
                                 title: Text(
-                                  'Smart Screenshots',
+                                  'Screenshots',
                                   style: _IosTypography.body(isDark),
                                 ),
                                 subtitle: Text(
                                   shotScan == null
-                                      ? 'Age-grouped screenshots with visual preview'
+                                      ? 'Age-grouped screenshots with quick preview'
                                       : shotScan.items.isEmpty
                                           ? 'No screenshots found'
-                                          : '${shotScan.items.length} screenshot(s) · ${CleanerController.formatBytes(shotScan.totalBytes)}',
-                                  style: _IosTypography.secondary(isDark),
+                                          : '${CleanerController.pluralize(shotScan.items.length, 'screenshot')} · ${CleanerController.formatBytes(shotScan.totalBytes)}',
+                                  style: _IosTypography.secondary(isDark).copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                                 trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -268,7 +286,7 @@ class _IosCleanTab extends StatelessWidget {
                                         shotScan.olderThan30DaysCount > 0) ...[
                                       _MutedPill(
                                         label:
-                                            '${shotScan.olderThan30DaysCount} older than 30d',
+                                            '${CleanerController.formatCount(shotScan.olderThan30DaysCount)} older than 30d',
                                         bgColor: c.warningBg,
                                         fgColor: c.warningFg,
                                       ),
@@ -290,38 +308,6 @@ class _IosCleanTab extends StatelessWidget {
                           ),
                           Builder(
                             builder: (_) {
-                              final archScan = cleaner.redundantArchiveScan;
-                              return GlassListTile(
-                                leading: const _CategoryBadgeIcon(
-                                  icon: CupertinoIcons.archivebox_fill,
-                                  color: Color(0xFF64D2FF),
-                                ),
-                                title: Text(
-                                  'Redundant Archives',
-                                  style: _IosTypography.body(isDark),
-                                ),
-                                subtitle: Text(
-                                  archScan == null
-                                      ? 'Already-extracted .zip & .tar.gz archives'
-                                      : archScan.items.isEmpty
-                                          ? 'No redundant archives'
-                                          : '${archScan.items.length} extracted archive(s) · ${CleanerController.formatBytes(archScan.totalReclaimableBytes)} reclaimable',
-                                  style: _IosTypography.secondary(isDark),
-                                ),
-                                trailing: Icon(
-                                  CupertinoIcons.chevron_right,
-                                  size: 16,
-                                  color: c.tertiaryText,
-                                ),
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  _openRedundantArchivesSheet(context);
-                                },
-                              );
-                            },
-                          ),
-                          Builder(
-                            builder: (_) {
                               final pq = cleaner.photoQualityResult;
                               return GlassListTile(
                                 leading: const _CategoryBadgeIcon(
@@ -334,9 +320,13 @@ class _IosCleanTab extends StatelessWidget {
                                 ),
                                 subtitle: Text(
                                   pq == null
-                                      ? 'Find burst duplicates & blurry camera shots'
-                                      : '${pq.similarGroups.length} similar group(s) · ${pq.blurryPhotos.length} blurry · ${CleanerController.formatBytes(pq.totalSimilarReclaimableBytes + pq.totalBlurryBytes)} reclaimable',
-                                  style: _IosTypography.secondary(isDark),
+                                      ? 'Burst duplicates & blurry camera shots'
+                                      : '${CleanerController.pluralize(pq.similarGroups.length, 'similar group')} · ${CleanerController.formatCount(pq.blurryPhotos.length)} blurry · ${CleanerController.formatBytes(pq.totalSimilarReclaimableBytes + pq.totalBlurryBytes)} reclaimable',
+                                  style: _IosTypography.secondary(isDark).copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                                 trailing: Icon(
                                   CupertinoIcons.chevron_right,
@@ -360,7 +350,7 @@ class _IosCleanTab extends StatelessWidget {
                               style: _IosTypography.body(isDark),
                             ),
                             subtitle: Text(
-                              'Shrink heavy photos & videos locally without deleting',
+                              'Shrink heavy photos & videos without deleting',
                               style: _IosTypography.secondary(isDark),
                             ),
                             trailing: Icon(
@@ -373,23 +363,62 @@ class _IosCleanTab extends StatelessWidget {
                               _openMediaCompressorSheet(context);
                             },
                           ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 7),
+                      child: Text(
+                        'FILES & INSTALLERS',
+                        style: _IosTypography.microLabel(isDark),
+                      ),
+                    ),
+                    RepaintBoundary(
+                      child: GlassGroupedSection(
+                        surfaceStyle: GlassSurfaceStyle.solid,
+                        color: c.cardSurface,
+                        margin: EdgeInsets.zero,
+                        children: [
+                          _buildCategoryTile(
+                            context: context,
+                            isDark: isDark,
+                            reduceTransparency: reduceTransparency,
+                            icon: CupertinoIcons.cube_box_fill,
+                            badgeColor: const Color(0xFF30D158),
+                            title: 'APK Installers',
+                            subtitle: result == null
+                                ? 'Downloaded .apk & .apks packages'
+                                : '${CleanerController.pluralize(result.apkItems.length, 'installer')} · ${CleanerController.formatBytes(result.apkReclaimableBytes)}',
+                            onTap: () => _openReviewSheet(
+                              context,
+                              _CleanReviewKind.obsoleteApks,
+                            ),
+                          ),
                           Builder(
                             builder: (_) {
-                              final swipeScan = cleaner.swipeScanResult;
+                              final archScan = cleaner.redundantArchiveScan;
                               return GlassListTile(
                                 leading: const _CategoryBadgeIcon(
-                                  icon: CupertinoIcons.rectangle_stack_fill,
-                                  color: Color(0xFFFF9F0A),
+                                  icon: CupertinoIcons.archivebox_fill,
+                                  color: Color(0xFF64D2FF),
                                 ),
                                 title: Text(
-                                  'Swipe Clean Photos',
+                                  'Extracted Archives',
                                   style: _IosTypography.body(isDark),
                                 ),
                                 subtitle: Text(
-                                  swipeScan == null
-                                      ? 'Swipe left to trash, right to keep — album by album'
-                                      : '${swipeScan.totalUnreviewedCount} unreviewed · Swipe left to trash, right to keep',
-                                  style: _IosTypography.secondary(isDark),
+                                  archScan == null
+                                      ? 'ZIP & archive files already extracted'
+                                      : archScan.items.isEmpty
+                                          ? 'No extracted archives found'
+                                          : '${CleanerController.pluralize(archScan.items.length, 'extracted archive')} · ${CleanerController.formatBytes(archScan.totalReclaimableBytes)} reclaimable',
+                                  style: _IosTypography.secondary(isDark).copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                                 trailing: Icon(
                                   CupertinoIcons.chevron_right,
@@ -398,11 +427,7 @@ class _IosCleanTab extends StatelessWidget {
                                 ),
                                 onTap: () {
                                   HapticFeedback.selectionClick();
-                                  showSwipeAlbumPickerSheet(
-                                    context: context,
-                                    controller: controller,
-                                    cleaner: cleaner,
-                                  );
+                                  _openRedundantArchivesSheet(context);
                                 },
                               );
                             },
@@ -411,9 +436,9 @@ class _IosCleanTab extends StatelessWidget {
                       ),
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 8),
+                      padding: const EdgeInsets.only(left: 4, bottom: 7),
                       child: Text(
                         'SYSTEM UTILITIES',
                         style: _IosTypography.microLabel(isDark),
@@ -1066,9 +1091,9 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
   }
 
   String get _title => switch (widget.kind) {
-        _CleanReviewKind.junkAndEmpty => 'Junk, Temp & Empty Folders',
-        _CleanReviewKind.obsoleteApks => 'Obsolete APK Installers',
-        _CleanReviewKind.duplicates => 'Duplicate Files (SHA-256)',
+        _CleanReviewKind.junkAndEmpty => 'Junk & Empty Folders',
+        _CleanReviewKind.obsoleteApks => 'APK Installers',
+        _CleanReviewKind.duplicates => 'Duplicate Files',
         _CleanReviewKind.largeFiles => 'Large Files',
         _CleanReviewKind.whatsappMedia => 'WhatsApp Media',
       };
@@ -1128,9 +1153,9 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selectedItems.length} Selected Item(s)?',
+      title: 'Delete ${CleanerController.pluralize(selectedItems.length, 'Selected Item')}?',
       message:
-          'Permanently delete ${selectedItems.length} item(s) (${CleanerController.formatBytes(totalBytes)}) from storage? Deleted files cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selectedItems.length, 'item')} (${CleanerController.formatBytes(totalBytes)}) from storage? Deleted files cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -1170,7 +1195,7 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                     title: 'Cleaned',
                     subtitle: report.reclaimedBytes > 0
                         ? 'Freed $freedLabel'
-                        : 'Deleted ${report.deletedCount} item(s)',
+                        : 'Deleted ${CleanerController.pluralize(report.deletedCount, 'item')}',
                   );
                 } else {
                   hud.markPartialError(
@@ -1227,8 +1252,12 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                           Text(
                             result == null
                                 ? 'Run Scan Storage first'
-                                : '${allKindItems.length} item(s) · ${CleanerController.formatBytes(allKindItems.fold<int>(0, (s, e) => s + e.sizeBytes))}',
-                            style: _IosTypography.secondary(isDark),
+                                : '${CleanerController.pluralize(allKindItems.length, 'item')} · ${CleanerController.formatBytes(allKindItems.fold<int>(0, (s, e) => s + e.sizeBytes))}',
+                            style: _IosTypography.secondary(isDark).copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -1727,8 +1756,12 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                             children: [
                               Text(bucketName, style: _IosTypography.body(isDark)),
                               Text(
-                                '${items.length} file(s) · ${CleanerController.formatBytes(bucketBytes)}',
-                                style: _IosTypography.secondary(isDark),
+                                '${CleanerController.pluralize(items.length, 'file')} · ${CleanerController.formatBytes(bucketBytes)}',
+                                style: _IosTypography.secondary(isDark).copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ],
                           ),

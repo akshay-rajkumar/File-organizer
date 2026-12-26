@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 import 'cleanable_item.dart';
 
 enum ScreenshotAgeBucket {
@@ -96,8 +98,18 @@ class ScreenshotScanResult {
 
   ScreenshotScanResult removeDeletedPaths(Set<String> deletedPaths) {
     if (deletedPaths.isEmpty) return this;
+    final deletedNorm = {
+      for (final raw in deletedPaths)
+        p.posix.normalize(raw.replaceAll('\\', '/')),
+    };
     final remaining = items
-        .where((item) => !deletedPaths.contains(item.path))
+        .where(
+          (item) =>
+              !deletedPaths.contains(item.path) &&
+              !deletedNorm.contains(
+                p.posix.normalize(item.path.replaceAll('\\', '/')),
+              ),
+        )
         .toList(growable: false);
     return ScreenshotScanResult.fromItems(remaining);
   }

@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 import 'cleanable_item.dart';
 
 enum ArchiveMatchConfidence {
@@ -109,8 +111,18 @@ class RedundantArchiveScanResult {
 
   RedundantArchiveScanResult removeDeletedPaths(Set<String> deletedPaths) {
     if (deletedPaths.isEmpty) return this;
+    final deletedNorm = {
+      for (final raw in deletedPaths)
+        p.posix.normalize(raw.replaceAll('\\', '/')),
+    };
     final remaining = items
-        .where((item) => !deletedPaths.contains(item.archivePath))
+        .where(
+          (item) =>
+              !deletedPaths.contains(item.archivePath) &&
+              !deletedNorm.contains(
+                p.posix.normalize(item.archivePath.replaceAll('\\', '/')),
+              ),
+        )
         .toList(growable: false);
     return RedundantArchiveScanResult.fromItems(remaining);
   }

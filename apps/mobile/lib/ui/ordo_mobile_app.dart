@@ -116,6 +116,12 @@ class _IosColors {
   Color get overlaySolidBg =>
       isDark ? const Color(0xFF2C2C2E) : const Color(0xFFFFFFFF);
 
+  Color get appBarFrostTint =>
+      isDark ? const Color(0xCC0D1017) : const Color(0xE0F3F5FA);
+
+  Color get appBarSolidBg =>
+      isDark ? const Color(0xFF14161B) : const Color(0xFFF6F7FA);
+
   Color get overlayFrostedGlassTint =>
       isDark ? const Color(0x781E212B) : const Color(0xDCFFFFFF);
 
@@ -437,8 +443,72 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
         0 => 'Organize',
         1 => 'Clean',
         2 => 'History',
-        _ => 'Rules & AI',
+        _ => 'Swipe',
       };
+
+  Future<void> _openSettingsPage(
+    BuildContext context,
+    MobileController controller,
+  ) {
+    HapticFeedback.selectionClick();
+    return Navigator.of(context).push<void>(
+      CupertinoPageRoute<void>(
+        builder: (_) => _OrdoSettingsPage(controller: controller),
+      ),
+    );
+  }
+
+  Widget _buildTabAppBar(
+    BuildContext context,
+    _IosColors c,
+    MobileController ctrl,
+  ) {
+    final activeTitleCtrl = _titleControllers[_selectedTab];
+    return ListenableBuilder(
+      listenable: activeTitleCtrl,
+      builder: (context, _) {
+        final progress = activeTitleCtrl.collapseProgress;
+        final collapsed = progress >= 0.05;
+        final barOpacity = ((progress - 0.05) / 0.35).clamp(0.0, 1.0);
+        final bar = GlassAppBar(
+          title: Text(
+            _currentTitle,
+            style: _IosTypography.title(c.isDark),
+          ),
+          largeTitleController: activeTitleCtrl,
+          surfaceStyle: c.reduceTransparency
+              ? GlassAppBarSurfaceStyle.transparent
+              : GlassAppBarSurfaceStyle.fullBlur,
+          automaticSurfaceVisibility: true,
+          surfaceAppearanceExtent: 28.0,
+          backdropBlurSigma: c.reduceTransparency ? 0.0 : 22.0,
+          backdropTint: c.appBarFrostTint,
+          backgroundColor: c.reduceTransparency && collapsed
+              ? c.appBarSolidBg
+              : Colors.transparent,
+          bottomBorder: collapsed
+              ? BorderSide(color: c.hairlineDivider, width: 0.5)
+              : null,
+          actions: collapsed
+              ? [
+                  Opacity(
+                    opacity: barOpacity,
+                    child: _SettingsHeaderButton(
+                      isDark: c.isDark,
+                      reduceTransparency: c.reduceTransparency,
+                      onTap: () => _openSettingsPage(context, ctrl),
+                    ),
+                  ),
+                ]
+              : null,
+        );
+        if (!collapsed) {
+          return IgnorePointer(ignoring: true, child: bar);
+        }
+        return bar;
+      },
+    );
+  }
 
   Future<void> _confirmAndApply() async {
     final ctrl = widget.controller;
@@ -485,7 +555,7 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                 if (batch.failureCount == 0) {
                   hud.markCompleted(
                     title: 'Organized',
-                    subtitle: 'Moved ${batch.successCount} file(s) safely',
+                    subtitle: 'Moved ${CleanerController.pluralize(batch.successCount, 'file')} safely',
                   );
                 } else {
                   hud.markPartialError(
@@ -517,7 +587,7 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
               key: const ValueKey('tab_organize'),
               controller: ctrl,
               titleController: _titleControllers[0],
-              onOpenAiSettings: () => _switchTab(3),
+              onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
           _AnimatedTabSlot(
@@ -526,6 +596,7 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
               key: const ValueKey('tab_clean'),
               controller: ctrl,
               titleController: _titleControllers[1],
+              onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
           _AnimatedTabSlot(
@@ -534,14 +605,17 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
               key: const ValueKey('tab_history'),
               controller: ctrl,
               titleController: _titleControllers[2],
+              onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
           _AnimatedTabSlot(
             active: _selectedTab == 3,
-            child: _IosSettingsTab(
-              key: const ValueKey('tab_settings'),
+            child: _IosSwipeTab(
+              key: const ValueKey('tab_swipe'),
               controller: ctrl,
               titleController: _titleControllers[3],
+              isActive: _selectedTab == 3,
+              onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
         ],
@@ -578,32 +652,7 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                 reduceTransparency: reduceTransparency,
               ),
             ),
-            appBar: showDisclosure
-                ? null
-                : (_selectedTab == 0
-                    ? ListenableBuilder(
-                        listenable: _titleControllers[0],
-                        builder: (_, _) {
-                          final bar = GlassAppBar(
-                            title: Text(
-                              _currentTitle,
-                              style: _IosTypography.title(isDark),
-                            ),
-                            largeTitleController: _titleControllers[0],
-                          );
-                          if (_titleControllers[0].collapseProgress < 0.05) {
-                            return IgnorePointer(ignoring: true, child: bar);
-                          }
-                          return bar;
-                        },
-                      )
-                    : GlassAppBar(
-                        title: Text(
-                          _currentTitle,
-                          style: _IosTypography.title(isDark),
-                        ),
-                        largeTitleController: _titleControllers[_selectedTab],
-                      )),
+            appBar: showDisclosure ? null : _buildTabAppBar(context, c, ctrl),
             bottomBar: showDisclosure
                 ? null
                 : RepaintBoundary(
@@ -658,8 +707,9 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                           label: 'History',
                         ),
                         GlassTab(
-                          icon: Icon(CupertinoIcons.slider_horizontal_3),
-                          label: 'Rules & AI',
+                          icon: Icon(CupertinoIcons.rectangle_stack),
+                          activeIcon: Icon(CupertinoIcons.rectangle_stack_fill),
+                          label: 'Swipe',
                         ),
                       ],
                     ),
@@ -1348,17 +1398,198 @@ class _DisclosureRow extends StatelessWidget {
   }
 }
 
+class _SettingsHeaderButton extends StatelessWidget {
+  const _SettingsHeaderButton({
+    required this.isDark,
+    required this.reduceTransparency,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final bool reduceTransparency;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+    return Semantics(
+      button: true,
+      label: 'Settings',
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: _DirectionalSpecularRim(
+            isDark: isDark,
+            reduceTransparency: reduceTransparency,
+            borderRadius: 1000,
+            child: GlassButton(
+              icon: Icon(CupertinoIcons.gear, size: 18, color: c.iconPrimary),
+              width: 36,
+              height: 36,
+              iconSize: 18,
+              excludeFromSemantics: true,
+              useOwnLayer: !reduceTransparency,
+              surfaceStyle: c.floatingSurfaceStyle,
+              color: reduceTransparency ? c.solidButtonFill : null,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsBackButton extends StatelessWidget {
+  const _SettingsBackButton({
+    required this.isDark,
+    required this.reduceTransparency,
+    required this.onTap,
+  });
+
+  final bool isDark;
+  final bool reduceTransparency;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+    return Semantics(
+      button: true,
+      label: 'Back',
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: _DirectionalSpecularRim(
+            isDark: isDark,
+            reduceTransparency: reduceTransparency,
+            borderRadius: 1000,
+            child: GlassButton(
+              icon: Icon(
+                CupertinoIcons.chevron_back,
+                size: 18,
+                color: c.iconPrimary,
+              ),
+              width: 36,
+              height: 36,
+              iconSize: 18,
+              excludeFromSemantics: true,
+              useOwnLayer: !reduceTransparency,
+              surfaceStyle: c.floatingSurfaceStyle,
+              color: reduceTransparency ? c.solidButtonFill : null,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OrdoSettingsPage extends StatefulWidget {
+  const _OrdoSettingsPage({required this.controller});
+
+  final MobileController controller;
+
+  @override
+  State<_OrdoSettingsPage> createState() => _OrdoSettingsPageState();
+}
+
+class _OrdoSettingsPageState extends State<_OrdoSettingsPage> {
+  final GlassLargeTitleController _titleController =
+      GlassLargeTitleController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        final isDark = ctrl.isDarkMode;
+        final reduceTransparency = ctrl.reduceTransparency;
+        final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+        final bottomPad = MediaQuery.paddingOf(context).bottom + 28.0;
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: _IosAmbientBackground(
+                  isDark: isDark,
+                  reduceTransparency: reduceTransparency,
+                ),
+              ),
+            ),
+            GlassScaffold(
+              appBar: ListenableBuilder(
+                listenable: _titleController,
+                builder: (context, _) {
+                  final collapsed = _titleController.collapseProgress >= 0.05;
+                  return GlassAppBar(
+                    leading: _SettingsBackButton(
+                      isDark: isDark,
+                      reduceTransparency: reduceTransparency,
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
+                    title: Text(
+                      'Rules & AI',
+                      style: _IosTypography.title(isDark),
+                    ),
+                    largeTitleController: _titleController,
+                    surfaceStyle: reduceTransparency
+                        ? GlassAppBarSurfaceStyle.transparent
+                        : GlassAppBarSurfaceStyle.fullBlur,
+                    automaticSurfaceVisibility: true,
+                    surfaceAppearanceExtent: 28.0,
+                    backdropBlurSigma: reduceTransparency ? 0.0 : 22.0,
+                    backdropTint: c.appBarFrostTint,
+                    backgroundColor: reduceTransparency && collapsed
+                        ? c.appBarSolidBg
+                        : Colors.transparent,
+                    bottomBorder: collapsed
+                        ? BorderSide(color: c.hairlineDivider, width: 0.5)
+                        : null,
+                  );
+                },
+              ),
+              body: _IosSettingsTab(
+                controller: ctrl,
+                titleController: _titleController,
+                bottomPadding: bottomPad,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _IosOrganizeTab extends StatefulWidget {
   const _IosOrganizeTab({
     super.key,
     required this.controller,
     required this.titleController,
-    this.onOpenAiSettings,
+    this.onOpenSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
-  final VoidCallback? onOpenAiSettings;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<_IosOrganizeTab> createState() => _IosOrganizeTabState();
@@ -1640,8 +1871,11 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
           fontSize: 32,
           letterSpacing: -0.8,
           padding: const EdgeInsetsDirectional.fromSTEB(18, 2, 18, 10),
-          trailing: ctrl.hasAllFilesAccess
-              ? GlassMenu(
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (ctrl.hasAllFilesAccess) ...[
+                GlassMenu(
                   useRootOverlay: true,
                   menuWidth: 244,
                   menuBorderRadius: 18,
@@ -1795,12 +2029,20 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                       ),
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        widget.onOpenAiSettings?.call();
+                        widget.onOpenSettings?.call();
                       },
                     ),
                   ],
-                )
-              : null,
+                ),
+                const SizedBox(width: 8),
+              ],
+              _SettingsHeaderButton(
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                onTap: () => widget.onOpenSettings?.call(),
+              ),
+            ],
+          ),
         ),
         if (!ctrl.hasAllFilesAccess)
           SliverPadding(
@@ -2543,10 +2785,12 @@ class _IosHistoryTab extends StatelessWidget {
     super.key,
     required this.controller,
     required this.titleController,
+    this.onOpenSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final VoidCallback? onOpenSettings;
 
   Future<void> _confirmUndo(BuildContext context, {String? batchId}) async {
     final ctrl = controller;
@@ -2589,7 +2833,7 @@ class _IosHistoryTab extends StatelessWidget {
                 } else if (log.failureCount == 0) {
                   hud.markCompleted(
                     title: 'Restored',
-                    subtitle: 'Restored ${log.successCount} file(s)',
+                    subtitle: 'Restored ${CleanerController.pluralize(log.successCount, 'file')}',
                   );
                 } else {
                   hud.markPartialError(
@@ -2642,7 +2886,7 @@ class _IosHistoryTab extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${ctrl.friendlyDirectoryLabel(entry.targetDirectory)} · ${entry.moveCount} file(s)',
+                      '${ctrl.friendlyDirectoryLabel(entry.targetDirectory)} · ${CleanerController.pluralize(entry.moveCount, 'file')}',
                       style: _IosTypography.secondary(isDark),
                     ),
                     const SizedBox(height: 14),
@@ -2769,8 +3013,11 @@ class _IosHistoryTab extends StatelessWidget {
           fontSize: 32,
           letterSpacing: -0.8,
           padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 18, 10),
-          trailing: hasUndoable
-              ? GlassButton.custom(
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasUndoable) ...[
+                GlassButton.custom(
                   onTap: () => _confirmUndo(context),
                   useOwnLayer: !reduceTransparency,
                   surfaceStyle: c.floatingSurfaceStyle,
@@ -2787,8 +3034,16 @@ class _IosHistoryTab extends StatelessWidget {
                       color: Colors.white,
                     ),
                   ),
-                )
-              : null,
+                ),
+                const SizedBox(width: 8),
+              ],
+              _SettingsHeaderButton(
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                onTap: () => onOpenSettings?.call(),
+              ),
+            ],
+          ),
         ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
@@ -2858,7 +3113,7 @@ class _IosHistoryTab extends StatelessWidget {
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              '${entries[i].moveCount} file(s) · ${controller.friendlyDirectoryLabel(entries[i].targetDirectory)}',
+                                              '${CleanerController.pluralize(entries[i].moveCount, 'file')} · ${controller.friendlyDirectoryLabel(entries[i].targetDirectory)}',
                                               overflow: TextOverflow.ellipsis,
                                               style:
                                                   _IosTypography.body(isDark),
@@ -2910,13 +3165,14 @@ class _IosHistoryTab extends StatelessWidget {
 
 class _IosSettingsTab extends StatefulWidget {
   const _IosSettingsTab({
-    super.key,
     required this.controller,
     required this.titleController,
+    this.bottomPadding = 112.0,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final double bottomPadding;
 
   @override
   State<_IosSettingsTab> createState() => _IosSettingsTabState();
@@ -3316,7 +3572,7 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
           ),
         ),
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
+          padding: EdgeInsets.fromLTRB(16, 4, 16, widget.bottomPadding),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
               Text('APPEARANCE', style: _IosTypography.microLabel(isDark)),
@@ -3774,13 +4030,13 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                       style: _IosTypography.body(isDark),
                     ),
                     subtitle: Text(
-                      'Ordo — Smart File & Storage Cleaner · v1.0.0',
+                      'Ordo — Smart File & Storage Cleaner · v1.1.0',
                       style: _IosTypography.secondary(isDark),
                     ),
                     onTap: () => showLicensePage(
                       context: context,
                       applicationName: 'Ordo',
-                      applicationVersion: '1.0.0',
+                      applicationVersion: '1.1.0',
                     ),
                   ),
                 ],

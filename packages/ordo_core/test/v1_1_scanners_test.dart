@@ -342,5 +342,125 @@ void main() {
         isNull,
       );
     });
+
+    test('excludes Sent/Private/.Statuses/.Links/.Shared caches from received buckets, deduplicates symlinks, and preserves strict bottom-up invariants', () {
+      final guard = CleanerGuard(clock: () => fixedNow);
+      final oldTime = fixedNow.subtract(const Duration(days: 5));
+
+      final androidWaRoot = 'Android/media/com.whatsapp/WhatsApp/Media';
+      final recvVid = writeSizedFile(
+        '$androidWaRoot/WhatsApp Video/recv1.mp4',
+        3000,
+        modifiedAt: oldTime,
+      );
+      final sentVid = writeSizedFile(
+        '$androidWaRoot/WhatsApp Video/Sent/sent1.mp4',
+        4000,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        '$androidWaRoot/WhatsApp Video/Private/priv.mp4',
+        5000,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        '$androidWaRoot/WhatsApp Images/.Statuses/status1.jpg',
+        1200,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        '$androidWaRoot/WhatsApp Documents/Sent/sent_doc.pdf',
+        900,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        '$androidWaRoot/WhatsApp Documents/recv_doc.pdf',
+        1100,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        '$androidWaRoot/WhatsApp Images/.trashed-1-img.jpg',
+        800,
+        modifiedAt: oldTime,
+      );
+      writeSizedFile(
+        'Download/dl_clip.mp4',
+        7000,
+        modifiedAt: oldTime,
+      );
+
+      // Symlink legacy WhatsApp/Media -> Android/media/com.whatsapp/WhatsApp/Media
+      // and Downloads -> Download to ensure canonical path deduplication.
+      final legacyWaDir = Directory(p.join(sandbox.path, 'WhatsApp'));
+      legacyWaDir.createSync(recursive: true);
+      Link(p.join(legacyWaDir.path, 'Media')).createSync(
+        p.joinAll([sandbox.path, ...androidWaRoot.split('/')]),
+      );
+      Link(p.join(sandbox.path, 'Downloads')).createSync(
+        p.join(sandbox.path, 'Download'),
+      );
+
+      // 1. WhatsAppMediaScanner invariants
+      final waBuckets = WhatsAppMediaScanner(guard: guard).scanSync(sandbox.path);
+      expect(
+        waBuckets[WhatsAppMediaScanner.receivedVideosBucket]!.map((e) => e.name),
+        ['recv1.mp4'],
+      );
+      expect(
+        waBuckets[WhatsAppMediaScanner.sentVideosBucket]!.map((e) => e.name),
+        ['sent1.mp4'],
+      );
+      expect(
+        waBuckets[WhatsAppMediaScanner.receivedImagesBucket],
+        isNull,
+      );
+
+      // 2. AppMediaScanner invariants before deletion
+      final scan = AppMediaScanner(guard: guard).scanSync(sandbox.path);
+      final wa = scan.apps.firstWhere((a) => a.appKind == MediaAppKind.whatsapp);
+      expect(wa.buckets[AppMediaBucketType.videos]!.map((e) => e.path), [recvVid.path]);
+      expect(wa.buckets[AppMediaBucketType.sentVideos]!.map((e) => e.path), [sentVid.path]);
+      expect(wa.buckets[AppMediaBucketType.documents]!.map((e) => e.name), ['recv_doc.pdf']);
+
+      void verifyInvariants(AppMediaScanResult r) {
+        var grandSum = 0;
+        var grandBytes = 0;
+        for (final app in r.apps) {
+          final bucketSum =
+              app.buckets.values.fold<int>(0, (s, list) => s + list.length);
+          final bucketBytes = app.buckets.values
+              .expand((list) => list)
+              .fold<int>(0, (s, item) => s + item.sizeBytes);
+          expect(app.totalItemCount, bucketSum);
+          expect(app.totalBytes, bucketBytes);
+          grandSum += app.totalItemCount;
+          grandBytes += app.totalBytes;
+        }
+        expect(r.totalItemCount, grandSum);
+        expect(r.totalBytes, grandBytes);
+      }
+
+      verifyInvariants(scan);
+      final dl = scan.apps.firstWhere((a) => a.appKind == MediaAppKind.downloadsMedia);
+      expect(dl.totalItemCount, 1);
+
+      // 3. Invariants hold strictly after deletion
+      final afterDelete = scan.removeDeletedPaths({recvVid.path});
+      verifyInvariants(afterDelete);
+      final waAfter = afterDelete.apps.firstWhere((a) => a.appKind == MediaAppKind.whatsapp);
+      expect(waAfter.buckets[AppMediaBucketType.videos], isNull);
+      expect(waAfter.totalItemCount, wa.totalItemCount - 1);
+
+      // 4. Other scanners also deduplicate symlinked Downloads/Download cleanly
+      final large = LargeFilesScanner(guard: guard).scanSync(
+        sandbox.path,
+        thresholdBytes: 6000,
+      );
+      expect(large, hasLength(1));
+
+      final junkOut = JunkAndClutterScanner(guard: guard).scanSync(sandbox.path);
+      // .Statuses dot-directory is skipped; symlinked Downloads/WhatsApp deduplicated -> 7 live files.
+      expect(junkOut.filesScanned, 7);
+    });
   });
 }

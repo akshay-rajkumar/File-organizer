@@ -23,9 +23,9 @@ class _RedundantArchiveSheet extends StatelessWidget {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selected.length} Archive(s)?',
+      title: 'Delete ${CleanerController.pluralize(selected.length, 'Archive')}?',
       message:
-          'Delete ${selected.length} archive file(s) (${CleanerController.formatBytes(totalBytes)})? Only the archive files will be deleted; extracted folders will remain untouched.',
+          'Delete ${CleanerController.pluralize(selected.length, 'archive file')} (${CleanerController.formatBytes(totalBytes)})? Only the archive files will be deleted; extracted folders will remain untouched.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -126,14 +126,14 @@ class _RedundantArchiveSheet extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Redundant Archives',
+                            'Extracted Archives',
                             style: _IosTypography.title(isDark),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             archiveScan == null
                                 ? 'Run Scan Storage first'
-                                : '${items.length} archive(s) · ${CleanerController.formatBytes(archiveScan.totalReclaimableBytes)} reclaimable',
+                                : '${CleanerController.pluralize(items.length, 'archive')} · ${CleanerController.formatBytes(archiveScan.totalReclaimableBytes)} reclaimable',
                             style: _IosTypography.secondary(isDark).copyWith(
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),

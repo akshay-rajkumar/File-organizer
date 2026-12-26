@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 import 'cleanable_item.dart';
 
 enum AppMediaBucketType {
@@ -55,10 +57,20 @@ class AppMediaGroup {
 
   AppMediaGroup? removeDeletedPaths(Set<String> deletedPaths) {
     if (deletedPaths.isEmpty) return this;
+    final deletedNorm = {
+      for (final raw in deletedPaths)
+        p.posix.normalize(raw.replaceAll('\\', '/')),
+    };
     final nextBuckets = <AppMediaBucketType, List<CleanableItem>>{};
     for (final entry in buckets.entries) {
       final remaining = entry.value
-          .where((item) => !deletedPaths.contains(item.path))
+          .where(
+            (item) =>
+                !deletedPaths.contains(item.path) &&
+                !deletedNorm.contains(
+                  p.posix.normalize(item.path.replaceAll('\\', '/')),
+                ),
+          )
           .toList(growable: false);
       if (remaining.isNotEmpty) {
         nextBuckets[entry.key] = List<CleanableItem>.unmodifiable(remaining);

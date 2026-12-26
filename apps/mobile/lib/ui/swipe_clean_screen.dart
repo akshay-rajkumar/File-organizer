@@ -326,9 +326,9 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Trash Queue Has $queuedCount Photo(s)',
+      title: 'Trash Queue Has ${CleanerController.pluralize(queuedCount, 'Photo')}',
       message:
-          'You have $queuedCount photo(s) ($queuedSize) queued for deletion. Review & delete now or discard the queue?',
+          'You have ${CleanerController.pluralize(queuedCount, 'photo')} ($queuedSize) queued for deletion. Review & delete now or discard the queue?',
       actions: [
         GlassDialogAction(
           label: 'Keep Swiping',

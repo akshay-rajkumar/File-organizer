@@ -77,9 +77,9 @@ class _FolderSpaceAnalyzerPageState extends State<_FolderSpaceAnalyzerPage> {
       context: context,
       quality: reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Delete ${selected.length} File(s)?',
+      title: 'Delete ${CleanerController.pluralize(selected.length, 'File')}?',
       message:
-          'Permanently delete ${selected.length} file(s) (${CleanerController.formatBytes(totalBytes)})? Permanent deletion cannot be undone.',
+          'Permanently delete ${CleanerController.pluralize(selected.length, 'file')} (${CleanerController.formatBytes(totalBytes)})? Permanent deletion cannot be undone.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
