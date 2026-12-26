@@ -1,9 +1,13 @@
 part of 'ordo_mobile_app.dart';
 
-ImageProvider _buildSwipeCardImageProvider(String path) => ResizeImage(
+ImageProvider _buildSwipeCardImageProvider(
+  String path, {
+  int maxDim = 1440,
+}) =>
+    ResizeImage(
       FileImage(File(path)),
-      width: 1440,
-      height: 1440,
+      width: maxDim,
+      height: maxDim,
       policy: ResizeImagePolicy.fit,
     );
 
@@ -109,12 +113,16 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
     if (!mounted) return;
     final deck = _session.deck;
     final idx = _session.currentIndex;
+    final maxDim = widget.cleaner.swipeImageMaxDimension;
     for (var offset = 1; offset <= 2; offset++) {
       final targetIdx = idx + offset;
       if (targetIdx < deck.length) {
         final file = File(deck[targetIdx].path);
         if (!file.existsSync()) continue;
-        final provider = _buildSwipeCardImageProvider(file.path);
+        final provider = _buildSwipeCardImageProvider(
+          file.path,
+          maxDim: maxDim,
+        );
         unawaited(
           precacheImage(
             provider,
@@ -479,50 +487,59 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                   ),
                 ),
 
-                // Center Card Stack / Summary
+                // Center Card Stack / Summary (responsive maxWidth for tablets/foldables)
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                    child: _session.isFinished
-                        ? _SwipeCompletionCard(
-                            keptCount: _session.keptPaths.length,
-                            trashCount: trashCount,
-                            trashBytes: trashBytes,
-                            isDark: isDark,
-                            reduceTransparency: reduceTransparency,
-                            onReviewTrash: _openTrashReview,
-                            onRewind: _session.undoStack.isNotEmpty
-                                ? _handleRewind
-                                : null,
-                            onDone: () => Navigator.of(context).pop(),
-                          )
-                        : Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              for (var layer = 2; layer >= 0; layer--)
-                                if (curIdx + layer < deck.length)
-                                  _buildStackCard(
-                                    item: deck[curIdx + layer],
-                                    layer: layer,
-                                    dragRatio: dragRatio,
-                                    screenW: screenW,
-                                    isDark: isDark,
-                                  ),
-                            ],
-                          ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                        child: _session.isFinished
+                            ? _SwipeCompletionCard(
+                                keptCount: _session.keptPaths.length,
+                                trashCount: trashCount,
+                                trashBytes: trashBytes,
+                                isDark: isDark,
+                                reduceTransparency: reduceTransparency,
+                                onReviewTrash: _openTrashReview,
+                                onRewind: _session.undoStack.isNotEmpty
+                                    ? _handleRewind
+                                    : null,
+                                onDone: () => Navigator.of(context).pop(),
+                              )
+                            : Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  for (var layer = 2; layer >= 0; layer--)
+                                    if (curIdx + layer < deck.length)
+                                      _buildStackCard(
+                                        item: deck[curIdx + layer],
+                                        layer: layer,
+                                        dragRatio: dragRatio,
+                                        screenW: screenW,
+                                        isDark: isDark,
+                                      ),
+                                ],
+                              ),
+                      ),
+                    ),
                   ),
                 ),
 
                 // Bottom Liquid Glass Action Dock
                 if (!_session.isFinished && currentItem != null)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      4,
-                      24,
-                      safePad.bottom + 18,
-                    ),
-                    child: Row(
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          24,
+                          4,
+                          24,
+                          safePad.bottom +
+                              (MediaQuery.sizeOf(context).height < 580 ? 8 : 18),
+                        ),
+                        child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
                         _SwipeActionCircleButton(
@@ -576,6 +593,8 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
                         ),
                       ],
                     ),
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -612,6 +631,7 @@ class _SwipeCleanScreenState extends State<_SwipeCleanScreen>
         isDark: isDark,
         dragDx: isTop ? _dragOffset.dx : 0.0,
         dragRatio: isTop ? dragRatio : 0.0,
+        imageMaxDim: widget.cleaner.swipeImageMaxDimension,
         onTapPhoto: isTop ? () => _openLightbox(item) : null,
       ),
     );
@@ -646,6 +666,7 @@ class _SwipePhotoCard extends StatelessWidget {
     required this.isDark,
     required this.dragDx,
     required this.dragRatio,
+    this.imageMaxDim = 1440,
     this.onTapPhoto,
   });
 
@@ -653,6 +674,7 @@ class _SwipePhotoCard extends StatelessWidget {
   final bool isDark;
   final double dragDx;
   final double dragRatio;
+  final int imageMaxDim;
   final VoidCallback? onTapPhoto;
 
   static const List<String> _months = [
@@ -708,7 +730,10 @@ class _SwipePhotoCard extends StatelessWidget {
                       padding: const EdgeInsets.all(6),
                       child: Center(
                         child: Image(
-                          image: _buildSwipeCardImageProvider(item.path),
+                          image: _buildSwipeCardImageProvider(
+                            item.path,
+                            maxDim: imageMaxDim,
+                          ),
                           fit: BoxFit.contain,
                           gaplessPlayback: true,
                           errorBuilder: (_, _, _) => Center(

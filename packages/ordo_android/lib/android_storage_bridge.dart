@@ -91,6 +91,79 @@ class OpenFileResult {
   final String? errorMessage;
 }
 
+enum DevicePerformanceTier { low, standard, high }
+
+class DevicePerformanceProfile {
+  const DevicePerformanceProfile({
+    required this.sdkInt,
+    required this.totalRamMb,
+    required this.isLowRamDevice,
+    required this.supportsVulkan11,
+    required this.tier,
+  });
+
+  final int sdkInt;
+  final int totalRamMb;
+  final bool isLowRamDevice;
+  final bool supportsVulkan11;
+  final DevicePerformanceTier tier;
+
+  static const DevicePerformanceProfile standardFallback =
+      DevicePerformanceProfile(
+    sdkInt: 34,
+    totalRamMb: 6144,
+    isLowRamDevice: false,
+    supportsVulkan11: true,
+    tier: DevicePerformanceTier.standard,
+  );
+
+  int get imageCacheMaxEntries => switch (tier) {
+        DevicePerformanceTier.low => 80,
+        DevicePerformanceTier.standard => 150,
+        DevicePerformanceTier.high => 250,
+      };
+
+  int get imageCacheMaxBytes => switch (tier) {
+        DevicePerformanceTier.low => 40 << 20,
+        DevicePerformanceTier.standard => 75 << 20,
+        DevicePerformanceTier.high => 120 << 20,
+      };
+
+  int get gridCacheWidth => switch (tier) {
+        DevicePerformanceTier.low => 220,
+        DevicePerformanceTier.standard => 280,
+        DevicePerformanceTier.high => 320,
+      };
+
+  int get swipeImageMaxDimension => switch (tier) {
+        DevicePerformanceTier.low => 1080,
+        DevicePerformanceTier.standard => 1280,
+        DevicePerformanceTier.high => 1440,
+      };
+
+  int get photoBatchSize => switch (tier) {
+        DevicePerformanceTier.low => 20,
+        DevicePerformanceTier.standard => 30,
+        DevicePerformanceTier.high => 40,
+      };
+
+  factory DevicePerformanceProfile.fromMap(Map<dynamic, dynamic> map) {
+    final rawTier = map['tier'] as String? ?? 'standard';
+    final tier = switch (rawTier) {
+      'low' => DevicePerformanceTier.low,
+      'high' => DevicePerformanceTier.high,
+      _ => DevicePerformanceTier.standard,
+    };
+    return DevicePerformanceProfile(
+      sdkInt: (map['sdkInt'] as num?)?.toInt() ?? 34,
+      totalRamMb: (map['totalRamMb'] as num?)?.toInt() ?? 6144,
+      isLowRamDevice: (map['isLowRamDevice'] as bool?) ?? false,
+      supportsVulkan11: (map['supportsVulkan11'] as bool?) ?? true,
+      tier: tier,
+    );
+  }
+}
+
 class VideoCompressionProgress {
   const VideoCompressionProgress({
     required this.sourcePath,
@@ -118,6 +191,24 @@ class AndroidStorageBridge {
   final EventChannel _progressChannel;
   final Map<String, VideoThumbnailResult?> _thumbMemoryCache = {};
   final Map<String, Future<VideoThumbnailResult?>> _inflightThumbs = {};
+  DevicePerformanceProfile? _cachedProfile;
+
+  Future<DevicePerformanceProfile> getDevicePerformanceProfile() async {
+    final cached = _cachedProfile;
+    if (cached != null) return cached;
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getDevicePerformanceProfile',
+      );
+      final profile = raw != null
+          ? DevicePerformanceProfile.fromMap(raw)
+          : DevicePerformanceProfile.standardFallback;
+      _cachedProfile = profile;
+      return profile;
+    } catch (_) {
+      return DevicePerformanceProfile.standardFallback;
+    }
+  }
 
   Stream<VideoCompressionProgress> get videoCompressionProgressStream =>
       _progressChannel.receiveBroadcastStream().map((event) {
@@ -244,6 +335,10 @@ class AndroidStorageBridge {
     _thumbMemoryCache.removeWhere(
       (key, _) => set.any((p) => key.startsWith('$p@')),
     );
+  }
+
+  void evictAllVideoThumbnailCache() {
+    _thumbMemoryCache.clear();
   }
 
   Future<List<PhotoFingerprint>> analyzePhotosBatch(List<String> paths) async {

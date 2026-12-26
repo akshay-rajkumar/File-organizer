@@ -356,9 +356,11 @@ class _UnifiedMediaGridSliver extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final columns = screenW >= 900 ? 5 : (screenW >= 600 ? 4 : 3);
     return SliverGrid(
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
         childAspectRatio: 0.85,
@@ -440,7 +442,7 @@ class _UnifiedMediaGridTileState extends State<_UnifiedMediaGridTile> {
     _loadingThumb = true;
     final res = await widget.cleaner.getVideoThumbnail(
       widget.item.path,
-      maxSize: 320,
+      maxSize: widget.cleaner.gridCacheWidth,
     );
     if (!mounted) return;
     setState(() {
@@ -592,7 +594,7 @@ class _UnifiedMediaGridTileState extends State<_UnifiedMediaGridTile> {
   Widget _buildImageThumb(_IosColors c) {
     return Image.file(
       File(widget.item.path),
-      cacheWidth: 320,
+      cacheWidth: widget.cleaner.gridCacheWidth,
       fit: BoxFit.cover,
       filterQuality: FilterQuality.low,
       errorBuilder: (_, _, _) => Center(
@@ -610,7 +612,7 @@ class _UnifiedMediaGridTileState extends State<_UnifiedMediaGridTile> {
     if (thumb != null) {
       return Image.file(
         File(thumb.thumbPath),
-        cacheWidth: 320,
+        cacheWidth: widget.cleaner.gridCacheWidth,
         fit: BoxFit.cover,
         filterQuality: FilterQuality.low,
         errorBuilder: (_, _, _) => _videoPlaceholder(c),

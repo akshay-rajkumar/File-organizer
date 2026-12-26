@@ -243,6 +243,14 @@ void main() {
             };
           case 'cancelVideoCompression':
             return true;
+          case 'getDevicePerformanceProfile':
+            return {
+              'sdkInt': 29,
+              'totalRamMb': 3072,
+              'isLowRamDevice': false,
+              'supportsVulkan11': false,
+              'tier': 'low',
+            };
           default:
             return null;
         }
@@ -308,6 +316,15 @@ void main() {
       expect(vidComp.savedBytes, 32000000);
       expect(await bridge.cancelVideoCompression(), isTrue);
 
+      final profile = await bridge.getDevicePerformanceProfile();
+      expect(profile.sdkInt, 29);
+      expect(profile.tier, DevicePerformanceTier.low);
+      expect(profile.imageCacheMaxEntries, 80);
+      expect(profile.gridCacheWidth, 220);
+      expect(profile.photoBatchSize, 20);
+      // Cached in memory on subsequent call:
+      await bridge.getDevicePerformanceProfile();
+
       // Second getVideoThumbnail hit memory cache, so MethodChannel was called only once.
       expect(calls, [
         'hasAllFilesAccess',
@@ -324,6 +341,7 @@ void main() {
         'compressImage',
         'compressVideo',
         'cancelVideoCompression',
+        'getDevicePerformanceProfile',
       ]);
     });
   });

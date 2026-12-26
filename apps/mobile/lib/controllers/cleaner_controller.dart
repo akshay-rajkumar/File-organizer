@@ -108,6 +108,9 @@ class CleanerController extends ChangeNotifier {
   List<CleanableItem>? _compressiblePhotos;
   BlurSensitivity _blurSensitivity = BlurSensitivity.balanced;
   int _largeFileThresholdBytes = kDefaultLargeFileThresholdBytes;
+  int photoBatchSize = 40;
+  int gridCacheWidth = 320;
+  int swipeImageMaxDimension = 1440;
 
   final Set<String> _selectedPaths = <String>{};
   bool _protectOldestDuplicate = true;
@@ -931,7 +934,7 @@ class CleanerController extends ChangeNotifier {
       notifyListeners();
 
       final fingerprints = <PhotoFingerprint>[];
-      const batchSize = 40;
+      final batchSize = photoBatchSize.clamp(10, 60);
       for (var i = 0; i < paths.length; i += batchSize) {
         if (_photoCancelRequested) return;
         final end = (i + batchSize) > paths.length ? paths.length : i + batchSize;
@@ -1306,8 +1309,11 @@ Future<void> _cleanerScanIsolateMain(_ScanIsolateRequest request) async {
   request.replyPort.send(cancelPort.sendPort);
 
   final sw = Stopwatch()..start();
+  final progressThrottleSw = Stopwatch()..start();
   try {
     void sendProgress(String phase, int count) {
+      if (progressThrottleSw.elapsedMilliseconds < 85) return;
+      progressThrottleSw.reset();
       request.replyPort.send({
         'type': 'progress',
         'phase': phase,
@@ -1424,12 +1430,15 @@ Future<void> _folderSpaceIsolateMain(_ScanIsolateRequest request) async {
   });
   request.replyPort.send(cancelPort.sendPort);
 
+  final progressThrottleSw = Stopwatch()..start();
   try {
     final result = FolderSpaceAnalyzer().analyzeSync(
       request.rootPath,
       rootDisplayName: 'Storage',
       isCancelled: () => cancelled,
       onProgress: (phase, count) {
+        if (progressThrottleSw.elapsedMilliseconds < 85) return;
+        progressThrottleSw.reset();
         request.replyPort.send({
           'type': 'progress',
           'phase': phase,

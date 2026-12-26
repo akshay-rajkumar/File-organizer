@@ -27,6 +27,19 @@ class AndroidSecretStore implements SecretStorePort {
   static String _legacyStorageKeyFor(AiProvider provider) =>
       'tidyflow_api_key_${provider.name}';
 
+  Future<void> _clearCorruptedEntry(AiProvider provider) async {
+    try {
+      await _storage.delete(key: storageKeyFor(provider));
+    } catch (_) {
+      try {
+        await _storage.deleteAll();
+      } catch (_) {}
+    }
+    try {
+      await _storage.delete(key: _legacyStorageKeyFor(provider));
+    } catch (_) {}
+  }
+
   @override
   Future<String?> readApiKey(AiProvider provider) async {
     if (!provider.requiresApiKey) {
@@ -42,11 +55,14 @@ class AndroidSecretStore implements SecretStorePort {
       final trimmed = raw?.trim();
       return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     } on PlatformException catch (e) {
+      await _clearCorruptedEntry(provider);
       _lastWarning =
-          'Android KeyStore unavailable (${e.message ?? e.code}). Please re-enter your key if needed.';
+          'Android KeyStore reset (${e.message ?? e.code}). Please re-enter your key if needed.';
       return null;
     } catch (_) {
-      _lastWarning = 'Could not read key from Android KeyStore.';
+      await _clearCorruptedEntry(provider);
+      _lastWarning =
+          'Android KeyStore entry could not be decrypted and was cleared. Please re-enter your key.';
       return null;
     }
   }
@@ -60,10 +76,18 @@ class AndroidSecretStore implements SecretStorePort {
         await _storage.delete(key: storageKeyFor(provider));
         await _storage.delete(key: _legacyStorageKeyFor(provider));
       } else {
-        await _storage.write(
-          key: storageKeyFor(provider),
-          value: trimmed,
-        );
+        try {
+          await _storage.write(
+            key: storageKeyFor(provider),
+            value: trimmed,
+          );
+        } on PlatformException {
+          await _clearCorruptedEntry(provider);
+          await _storage.write(
+            key: storageKeyFor(provider),
+            value: trimmed,
+          );
+        }
         await _storage.delete(key: _legacyStorageKeyFor(provider));
       }
       _lastWarning = null;

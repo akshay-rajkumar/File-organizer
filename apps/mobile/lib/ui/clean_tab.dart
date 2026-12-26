@@ -91,7 +91,7 @@ class _IosCleanTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 16),
                         _IosPrimarySquircleButton(
-                          label: 'Continue to Settings',
+                          label: controller.grantStorageAccessLabel,
                           height: 48,
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,

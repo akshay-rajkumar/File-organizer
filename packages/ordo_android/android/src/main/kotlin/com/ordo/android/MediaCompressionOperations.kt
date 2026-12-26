@@ -208,6 +208,7 @@ internal class MediaCompressionOperations(
             return
         }
 
+        var logicalWidth = 0
         var logicalHeight = 0
         val retriever = MediaMetadataRetriever()
         try {
@@ -218,8 +219,15 @@ internal class MediaCompressionOperations(
                 ?.toIntOrNull() ?: 0
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull() ?: 0
-            logicalHeight = if (rot == 90 || rot == 270) w else h
+            if (rot == 90 || rot == 270) {
+                logicalWidth = h
+                logicalHeight = w
+            } else {
+                logicalWidth = w
+                logicalHeight = h
+            }
         } catch (_: Throwable) {
+            logicalWidth = 0
             logicalHeight = 0
         } finally {
             try {
@@ -232,7 +240,21 @@ internal class MediaCompressionOperations(
         val videoEffects = mutableListOf<Effect>()
         val targetH = maxHeight.coerceIn(360, 2160)
         if (logicalHeight > targetH) {
-            videoEffects.add(Presentation.createForHeight(targetH))
+            // Align both width and height to 16-pixel macroblock boundaries for older OEM encoders (API 29-31).
+            val alignedH = (targetH and 15.inv()).coerceAtLeast(352)
+            if (logicalWidth > 0) {
+                val scaledW = (logicalWidth * (alignedH / logicalHeight.toDouble())).roundToInt()
+                val alignedW = (scaledW and 15.inv()).coerceAtLeast(16)
+                videoEffects.add(
+                    Presentation.createForWidthAndHeight(
+                        alignedW,
+                        alignedH,
+                        Presentation.LAYOUT_SCALE_TO_FIT,
+                    ),
+                )
+            } else {
+                videoEffects.add(Presentation.createForHeight(alignedH))
+            }
         }
 
         val encoderFactory = DefaultEncoderFactory.Builder(context)
@@ -307,11 +329,19 @@ internal class MediaCompressionOperations(
                 tempFile.delete()
                 val cb = activeVideoCallback
                 activeVideoCallback = null
+                val friendlyReason = when {
+                    exportException.errorCode == ExportException.ERROR_CODE_ENCODER_INIT_FAILED ||
+                        exportException.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ->
+                        "This device's hardware encoder cannot compress this video format."
+                    exportException.errorCode == ExportException.ERROR_CODE_MUXING_FAILED ->
+                        "Video muxer failed while writing output."
+                    else -> exportException.message ?: "Hardware video encoder failed (${exportException.errorCodeName})."
+                }
                 cb?.invoke(
                     errorMap(
                         sourcePath,
                         origBytes,
-                        exportException.message ?: "Hardware video encoder failed (${exportException.errorCodeName}).",
+                        friendlyReason,
                     ),
                 )
             }

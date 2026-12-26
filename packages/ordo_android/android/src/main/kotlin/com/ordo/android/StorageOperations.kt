@@ -1,6 +1,7 @@
 package com.ordo.android
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -14,8 +15,10 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import android.util.Log
 import android.util.Size
 import android.webkit.MimeTypeMap
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,18 +36,53 @@ internal sealed class OpenFileOutcome {
 
 internal class StorageOperations(private val context: Context) {
 
+    companion object {
+        private const val TAG = "OrdoStorageOps"
+        private const val VULKAN_1_1_VERSION = 0x00401000
+        private const val DEFAULT_THUMB_CACHE_CAP_BYTES = 50L * 1024L * 1024L
+    }
+
     fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
             val readGranted =
-                context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
                     PackageManager.PERMISSION_GRANTED
             val writeGranted =
-                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
                     PackageManager.PERMISSION_GRANTED
-            readGranted && writeGranted
+            val legacyMode = Environment.isExternalStorageLegacy()
+            if (!legacyMode) {
+                Log.w(TAG, "Android 10 running without legacy external storage access.")
+            }
+            readGranted && writeGranted && legacyMode
         }
+    }
+
+    fun getDevicePerformanceProfile(): Map<String, Any> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(0)
+        val isLowRam = am?.isLowRamDevice ?: false
+        val supportsVulkan11 = context.packageManager.hasSystemFeature(
+            PackageManager.FEATURE_VULKAN_HARDWARE_VERSION,
+            VULKAN_1_1_VERSION,
+        )
+        val sdkInt = Build.VERSION.SDK_INT
+        val tier = when {
+            isLowRam || totalRamMb in 1..4096 || !supportsVulkan11 -> "low"
+            totalRamMb <= 6144 || sdkInt <= Build.VERSION_CODES.R -> "standard"
+            else -> "high"
+        }
+        return mapOf(
+            "sdkInt" to sdkInt,
+            "totalRamMb" to totalRamMb,
+            "isLowRamDevice" to isLowRam,
+            "supportsVulkan11" to supportsVulkan11,
+            "tier" to tier,
+        )
     }
 
     fun buildAllFilesAccessIntents(): List<Intent> {
@@ -185,6 +223,7 @@ internal class StorageOperations(private val context: Context) {
         val durationSidecar = File(cacheDir, "$cacheKey.dur")
 
         if (thumbFile.exists() && thumbFile.length() > 0L) {
+            thumbFile.setLastModified(System.currentTimeMillis())
             val cachedDuration = try {
                 if (durationSidecar.exists()) {
                     durationSidecar.readText().trim().toLongOrNull() ?: 0L
@@ -202,15 +241,10 @@ internal class StorageOperations(private val context: Context) {
 
         var durationMs = 0L
         val retriever = MediaMetadataRetriever()
-        var fallbackBitmap: Bitmap? = null
         try {
             retriever.setDataSource(file.absolutePath)
             val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             durationMs = durStr?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                fallbackBitmap = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.getFrameAtTime(-1L)
-            }
         } catch (_: Throwable) {
             durationMs = 0L
         } finally {
@@ -222,16 +256,13 @@ internal class StorageOperations(private val context: Context) {
 
         var bitmap: Bitmap? = null
         try {
-            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ThumbnailUtils.createVideoThumbnail(
-                    file,
-                    Size(boundedMax, boundedMax),
-                    null,
-                )
-            } else {
-                fallbackBitmap?.let { scaleDownBitmap(it, boundedMax) }
-            }
-            val finalBitmap = bitmap ?: return null
+            val generated: Bitmap? = ThumbnailUtils.createVideoThumbnail(
+                file,
+                Size(boundedMax, boundedMax),
+                null,
+            )
+            val finalBitmap = generated ?: return null
+            bitmap = finalBitmap
             FileOutputStream(thumbFile).use { fos ->
                 finalBitmap.compress(Bitmap.CompressFormat.JPEG, 75, fos)
             }
@@ -249,23 +280,34 @@ internal class StorageOperations(private val context: Context) {
             }
             return null
         } finally {
-            if (fallbackBitmap != null && fallbackBitmap !== bitmap && !fallbackBitmap.isRecycled) {
-                fallbackBitmap.recycle()
-            }
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmap.recycle()
             }
         }
     }
 
-    private fun scaleDownBitmap(source: Bitmap, maxDim: Int): Bitmap {
-        val w = source.width
-        val h = source.height
-        if (w <= maxDim && h <= maxDim) return source
-        val ratio = maxDim.toFloat() / max(w, h).toFloat()
-        val targetW = (w * ratio).roundToInt().coerceAtLeast(1)
-        val targetH = (h * ratio).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+    fun pruneVideoThumbnailCache(maxBytes: Long = DEFAULT_THUMB_CACHE_CAP_BYTES) {
+        val cacheDir = File(context.cacheDir, "ordo_vthumbs")
+        if (!cacheDir.exists() || !cacheDir.isDirectory) return
+        val entries = cacheDir.listFiles()?.filter { it.isFile } ?: return
+        var totalSize = entries.sumOf { it.length() }
+        if (totalSize <= maxBytes) return
+
+        val orderedOldestFirst = entries.sortedBy { it.lastModified() }
+        for (entry in orderedOldestFirst) {
+            if (totalSize <= maxBytes) break
+            val size = entry.length()
+            if (entry.delete()) {
+                totalSize -= size
+                if (entry.name.endsWith(".jpg")) {
+                    val durSidecar = File(cacheDir, entry.nameWithoutExtension + ".dur")
+                    if (durSidecar.exists()) {
+                        val durSize = durSidecar.length()
+                        if (durSidecar.delete()) totalSize -= durSize
+                    }
+                }
+            }
+        }
     }
 
     private fun inferMimeType(fileName: String): String? {

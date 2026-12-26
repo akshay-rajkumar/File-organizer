@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:http/http.dart' as http;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
@@ -121,6 +122,9 @@ class MobileController extends ChangeNotifier {
 
   bool _isDarkMode = true;
   bool _reduceTransparency = false;
+  bool _hasSavedReduceTransparency = false;
+  DevicePerformanceProfile _performanceProfile =
+      DevicePerformanceProfile.standardFallback;
 
   bool _isScanning = false;
   bool _isExecuting = false;
@@ -177,6 +181,10 @@ class MobileController extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   bool get isDarkMode => _isDarkMode;
   bool get reduceTransparency => _reduceTransparency;
+  DevicePerformanceProfile get performanceProfile => _performanceProfile;
+  bool get isLegacyStoragePlatform => _performanceProfile.sdkInt <= 29;
+  String get grantStorageAccessLabel =>
+      isLegacyStoragePlatform ? 'Grant Storage Access' : 'Continue to Settings';
   bool get isScanning => _isScanning;
   bool get isExecuting => _isExecuting;
   bool get checkingAi => _checkingAi;
@@ -316,13 +324,29 @@ class MobileController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
-    await Future.wait([
+    final results = await Future.wait<dynamic>([
       _loadUiPreferences(),
+      _bridge.getDevicePerformanceProfile(),
       loadRulesFromDisk(),
       refreshStoredApiKeyState(),
       _loadStandardDirectories(),
       refreshAllFilesAccess(),
     ]);
+    _performanceProfile = results[1] as DevicePerformanceProfile;
+    PaintingBinding.instance.imageCache.maximumSize =
+        _performanceProfile.imageCacheMaxEntries;
+    PaintingBinding.instance.imageCache.maximumSizeBytes =
+        _performanceProfile.imageCacheMaxBytes;
+    cleaner.photoBatchSize = _performanceProfile.photoBatchSize;
+    cleaner.gridCacheWidth = _performanceProfile.gridCacheWidth;
+    cleaner.swipeImageMaxDimension =
+        _performanceProfile.swipeImageMaxDimension;
+    if (!_hasSavedReduceTransparency &&
+        _performanceProfile.tier == DevicePerformanceTier.low) {
+      _reduceTransparency = true;
+      _syncAppearanceNotifier();
+    }
+
     await refreshHistory();
     if (_hasAllFilesAccess) {
       await Future.wait([
@@ -330,6 +354,10 @@ class MobileController extends ChangeNotifier {
         cleaner.refreshStorageStats(),
       ]);
     }
+  }
+
+  void handleMemoryPressure() {
+    _bridge.evictAllVideoThumbnailCache();
   }
 
   Future<void> _loadUiPreferences() async {
@@ -342,6 +370,7 @@ class MobileController extends ChangeNotifier {
           _isDarkMode = decoded['isDarkMode'] as bool;
         }
         if (decoded['reduceTransparency'] is bool) {
+          _hasSavedReduceTransparency = true;
           _reduceTransparency = decoded['reduceTransparency'] as bool;
         }
         _syncAppearanceNotifier();

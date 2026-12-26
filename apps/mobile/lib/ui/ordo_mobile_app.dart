@@ -433,6 +433,13 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
     }
   }
 
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    widget.controller.handleMemoryPressure();
+  }
+
   void _switchTab(int index) {
     if (_selectedTab == index) return;
     HapticFeedback.selectionClick();
@@ -655,63 +662,73 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
             appBar: showDisclosure ? null : _buildTabAppBar(context, c, ctrl),
             bottomBar: showDisclosure
                 ? null
-                : RepaintBoundary(
-                    child: GlassTabBar.bottom(
-                      selectedIndex: _selectedTab,
-                      onTabSelected: _switchTab,
-                      horizontalPadding: 16,
-                      verticalPadding: 12,
-                      quality:
-                          reduceTransparency ? GlassQuality.minimal : null,
-                      settings: c.tabBarSettings,
-                      indicatorColor: c.tabIndicatorColor,
-                      selectedIconColor: c.accentBlue,
-                      unselectedIconColor: c.unselectedTabColor,
-                      selectedLabelColor: c.accentBlue,
-                      unselectedLabelColor: c.unselectedTabColor,
-                      bottomAccessoryEnabled: showApplyAccessory,
-                      bottomAccessoryHeight: 58,
-                      bottomAccessory: showApplyAccessory
-                          ? Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              child: _DirectionalSpecularRim(
-                                isDark: isDark,
-                                reduceTransparency: reduceTransparency,
-                                borderRadius: 16,
-                                child: _IosPrimarySquircleButton(
-                                  label: 'Apply Selected ($actionableCount)',
-                                  height: 50,
-                                  isDark: isDark,
-                                  reduceTransparency: reduceTransparency,
-                                  enabled: !ctrl.isExecuting,
-                                  onTap: _confirmAndApply,
-                                ),
+                : Center(
+                    heightFactor: 1.0,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 540),
+                      child: RepaintBoundary(
+                        child: GlassTabBar.bottom(
+                          selectedIndex: _selectedTab,
+                          onTabSelected: _switchTab,
+                          horizontalPadding: 16,
+                          verticalPadding: 12,
+                          quality: reduceTransparency
+                              ? GlassQuality.minimal
+                              : null,
+                          settings: c.tabBarSettings,
+                          indicatorColor: c.tabIndicatorColor,
+                          selectedIconColor: c.accentBlue,
+                          unselectedIconColor: c.unselectedTabColor,
+                          selectedLabelColor: c.accentBlue,
+                          unselectedLabelColor: c.unselectedTabColor,
+                          bottomAccessoryEnabled: showApplyAccessory,
+                          bottomAccessoryHeight: 58,
+                          bottomAccessory: showApplyAccessory
+                              ? Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  child: _DirectionalSpecularRim(
+                                    isDark: isDark,
+                                    reduceTransparency: reduceTransparency,
+                                    borderRadius: 16,
+                                    child: _IosPrimarySquircleButton(
+                                      label: 'Apply Selected ($actionableCount)',
+                                      height: 50,
+                                      isDark: isDark,
+                                      reduceTransparency: reduceTransparency,
+                                      enabled: !ctrl.isExecuting,
+                                      onTap: _confirmAndApply,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          tabs: const [
+                            GlassTab(
+                              icon: Icon(CupertinoIcons.folder),
+                              activeIcon: Icon(CupertinoIcons.folder_fill),
+                              label: 'Organize',
+                            ),
+                            GlassTab(
+                              icon: Icon(CupertinoIcons.paintbrush),
+                              activeIcon: Icon(CupertinoIcons.paintbrush_fill),
+                              label: 'Clean',
+                            ),
+                            GlassTab(
+                              icon: Icon(CupertinoIcons.clock),
+                              activeIcon: Icon(CupertinoIcons.clock_fill),
+                              label: 'History',
+                            ),
+                            GlassTab(
+                              icon: Icon(CupertinoIcons.rectangle_stack),
+                              activeIcon: Icon(
+                                CupertinoIcons.rectangle_stack_fill,
                               ),
-                            )
-                          : null,
-                      tabs: const [
-                        GlassTab(
-                          icon: Icon(CupertinoIcons.folder),
-                          activeIcon: Icon(CupertinoIcons.folder_fill),
-                          label: 'Organize',
+                              label: 'Swipe',
+                            ),
+                          ],
                         ),
-                        GlassTab(
-                          icon: Icon(CupertinoIcons.paintbrush),
-                          activeIcon: Icon(CupertinoIcons.paintbrush_fill),
-                          label: 'Clean',
-                        ),
-                        GlassTab(
-                          icon: Icon(CupertinoIcons.clock),
-                          activeIcon: Icon(CupertinoIcons.clock_fill),
-                          label: 'History',
-                        ),
-                        GlassTab(
-                          icon: Icon(CupertinoIcons.rectangle_stack),
-                          activeIcon: Icon(CupertinoIcons.rectangle_stack_fill),
-                          label: 'Swipe',
-                        ),
-                      ],
+                      ),
                     ),
                   ),
             body: showDisclosure
@@ -1315,7 +1332,7 @@ class _ProminentDisclosureScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 24),
                 _IosPrimarySquircleButton(
-                  label: 'Continue to Settings',
+                  label: controller.grantStorageAccessLabel,
                   icon: CupertinoIcons.arrow_right_circle_fill,
                   height: 52,
                   isDark: isDark,
@@ -2072,7 +2089,7 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                     ),
                     const SizedBox(height: 18),
                     _IosPrimarySquircleButton(
-                      label: 'Continue to Settings',
+                      label: ctrl.grantStorageAccessLabel,
                       height: 48,
                       isDark: isDark,
                       reduceTransparency: reduceTransparency,
@@ -4030,13 +4047,13 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                       style: _IosTypography.body(isDark),
                     ),
                     subtitle: Text(
-                      'Ordo — Smart File & Storage Cleaner · v1.1.0',
+                      'Ordo — Smart File & Storage Cleaner · v1.1.1',
                       style: _IosTypography.secondary(isDark),
                     ),
                     onTap: () => showLicensePage(
                       context: context,
                       applicationName: 'Ordo',
-                      applicationVersion: '1.1.0',
+                      applicationVersion: '1.1.1',
                     ),
                   ),
                 ],

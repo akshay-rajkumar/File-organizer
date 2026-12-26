@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -18,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -47,6 +52,9 @@ class OrdoAndroidPlugin :
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private lateinit var cachedDeviceProfile: Map<String, Any>
+    private lateinit var thumbSemaphore: Semaphore
+
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var progressSink: EventChannel.EventSink? = null
@@ -56,6 +64,11 @@ class OrdoAndroidPlugin :
         storageOps = StorageOperations(appContext)
         photoOps = PhotoOperations(appContext)
         compressionOps = MediaCompressionOperations(appContext)
+        cachedDeviceProfile = storageOps.getDevicePerformanceProfile()
+        val permits = if (cachedDeviceProfile["tier"] == "high") 3 else 2
+        thumbSemaphore = Semaphore(permits)
+        ioScope.launch { storageOps.pruneVideoThumbnailCache() }
+
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
         channel.setMethodCallHandler(this)
         progressChannel = EventChannel(binding.binaryMessenger, PROGRESS_CHANNEL_NAME)
@@ -101,6 +114,7 @@ class OrdoAndroidPlugin :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "hasAllFilesAccess" -> result.success(storageOps.hasAllFilesAccess())
+            "getDevicePerformanceProfile" -> result.success(cachedDeviceProfile)
             "requestAllFilesAccess" -> handleRequestAllFilesAccess(result)
             "getStandardDirectories" -> {
                 ioScope.launch {
@@ -169,7 +183,9 @@ class OrdoAndroidPlugin :
                     return
                 }
                 ioScope.launch {
-                    val thumb = storageOps.getVideoThumbnail(path, maxSize)
+                    val thumb = thumbSemaphore.withPermit {
+                        storageOps.getVideoThumbnail(path, maxSize)
+                    }
                     withContext(Dispatchers.Main) {
                         result.success(thumb)
                     }
@@ -260,7 +276,8 @@ class OrdoAndroidPlugin :
             return
         }
         pendingPermissionResult = result
-        activity.requestPermissions(
+        ActivityCompat.requestPermissions(
+            activity,
             arrayOf(
                 Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE,
@@ -278,7 +295,23 @@ class OrdoAndroidPlugin :
         val pending = pendingPermissionResult ?: return false
         pendingPermissionResult = null
         val granted = grantResults.isNotEmpty() &&
-            grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            grantResults.all { it == PackageManager.PERMISSION_GRANTED } &&
+            storageOps.hasAllFilesAccess()
+        if (!granted) {
+            val activity = activityBinding?.activity
+            if (activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                )
+            ) {
+                val appSettingsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${appContext.packageName}"),
+                )
+                launchFirstIntent(activity, listOf(appSettingsIntent))
+            }
+        }
         pending.success(granted)
         return true
     }

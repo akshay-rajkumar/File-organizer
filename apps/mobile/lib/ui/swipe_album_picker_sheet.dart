@@ -190,7 +190,7 @@ class _IosSwipeTabState extends State<_IosSwipeTab> {
                         ),
                         const SizedBox(height: 16),
                         _IosPrimarySquircleButton(
-                          label: 'Continue to Settings',
+                          label: ctrl.grantStorageAccessLabel,
                           height: 48,
                           isDark: isDark,
                           reduceTransparency: reduceTransparency,
@@ -309,6 +309,7 @@ class _IosSwipeTabState extends State<_IosSwipeTab> {
                               bucket: bucket,
                               isDark: isDark,
                               reduceTransparency: reduceTransparency,
+                              thumbCacheWidth: cleaner.gridCacheWidth,
                               onTap: () => _openBucket(bucket),
                               onResetProgress: bucket.reviewedCount > 0
                                   ? () =>
@@ -534,6 +535,7 @@ class _SwipeAlbumPickerSheetBodyState
                               bucket: bucket,
                               isDark: isDark,
                               reduceTransparency: reduceTransparency,
+                              thumbCacheWidth: widget.cleaner.gridCacheWidth,
                               onTap: () => _openBucket(bucket),
                               onResetProgress: bucket.reviewedCount > 0
                                   ? () => widget.cleaner
@@ -561,6 +563,7 @@ class _SwipeBucketRow extends StatelessWidget {
     required this.reduceTransparency,
     required this.onTap,
     this.onResetProgress,
+    this.thumbCacheWidth = 180,
   });
 
   final SwipeBucket bucket;
@@ -568,6 +571,7 @@ class _SwipeBucketRow extends StatelessWidget {
   final bool reduceTransparency;
   final VoidCallback onTap;
   final VoidCallback? onResetProgress;
+  final int thumbCacheWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -592,7 +596,7 @@ class _SwipeBucketRow extends StatelessWidget {
                     ? Image(
                         image: ResizeImage(
                           FileImage(File(cover.path)),
-                          width: 180,
+                          width: thumbCacheWidth,
                         ),
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Icon(

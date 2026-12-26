@@ -864,7 +864,7 @@ void main() {
     final imgs = tester.widgetList<Image>(find.byType(Image)).toList();
     expect(imgs, hasLength(2));
     for (final img in imgs) {
-      expect((img.image as ResizeImage).width, 320);
+      expect((img.image as ResizeImage).width, controller.cleaner.gridCacheWidth);
     }
 
     await tester.tap(find.text('Select > 30 Days'));
@@ -1825,5 +1825,99 @@ void main() {
     expect(cam2.existsSync(), isTrue);
     expect(cam3.existsSync(), isFalse);
     expect(deletedMediaPaths, [cam3.path]);
+  });
+
+  testWidgets('Android 10 (API 29) low-RAM adaptive tuning, Grant Storage Access CTA & tablet layout', (tester) async {
+    tester.view.physicalSize = const Size(720, 1024);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory supportDir;
+    late MobileController controller;
+    var granted = false;
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_api29_$suffix');
+      supportDir = Directory('/tmp/ordo_api29_sup_$suffix');
+      final downloadsDir = Directory(p.join(rootSandbox.path, 'Download'));
+      await downloadsDir.create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'getDevicePerformanceProfile':
+            return {
+              'sdkInt': 29,
+              'totalRamMb': 3072,
+              'isLowRamDevice': false,
+              'supportsVulkan11': false,
+              'tier': 'low',
+            };
+          case 'hasAllFilesAccess':
+            return granted;
+          case 'requestAllFilesAccess':
+            granted = true;
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'downloads',
+                'name': 'Downloads',
+                'path': downloadsDir.path,
+                'exists': true,
+              },
+              {
+                'id': 'root',
+                'name': 'Root',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    expect(controller.isLegacyStoragePlatform, isTrue);
+    expect(controller.reduceTransparency, isTrue);
+    expect(PaintingBinding.instance.imageCache.maximumSize, 80);
+    expect(controller.cleaner.gridCacheWidth, 220);
+    expect(controller.cleaner.photoBatchSize, 20);
+    expect(controller.cleaner.swipeImageMaxDimension, 1080);
+
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Grant Storage Access'), findsOneWidget);
+
+    await tester.tap(find.text('Grant Storage Access'));
+    await tester.pump();
+    await tester.runAsync(() => controller.handleAppResumed());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Organize'), findsWidgets);
+    // Simulate OS memory pressure trim cleanly
+    controller.handleMemoryPressure();
+    PaintingBinding.instance.imageCache.clearLiveImages();
   });
 }

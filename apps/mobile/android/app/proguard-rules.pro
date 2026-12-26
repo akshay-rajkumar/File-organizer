@@ -25,3 +25,9 @@
     volatile <fields>;
 }
 -dontwarn kotlinx.coroutines.**
+
+# AndroidX Media3 Transformer & ExifInterface
+-keep class androidx.media3.transformer.** { *; }
+-keep class androidx.media3.effect.** { *; }
+-keep class androidx.exifinterface.media.** { *; }
+-dontwarn androidx.media3.**
