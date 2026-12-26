@@ -1,10 +1,12 @@
 enum CleanCategory {
   junkAndTemp,
   obsoleteApks,
+  obsoleteInstallers,
   emptyFolders,
   duplicates,
   largeFiles,
   whatsappMedia,
+  userCachesAndTrash,
 }
 
 class CleanableItem {

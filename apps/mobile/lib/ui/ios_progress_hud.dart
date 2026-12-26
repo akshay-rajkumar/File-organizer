@@ -92,6 +92,9 @@ Future<T> showIosOperationHud<T>({
   );
 
   hudController.dispose();
+  if (result == null && false is T) {
+    return false as T;
+  }
   return result as T;
 }
 
@@ -145,8 +148,14 @@ class _IosGlassProgressHudOverlayState<T>
 
   Future<void> _executeTaskSequence() async {
     final sw = Stopwatch()..start();
-    final result = await widget.task(widget.hudController);
-    _taskResult = result;
+    T? result;
+    Object? caughtError;
+    try {
+      result = await widget.task(widget.hudController);
+      _taskResult = result;
+    } catch (e) {
+      caughtError = e;
+    }
 
     // Prevent awkward 1-frame flickers on very small/fast batches.
     const minActiveDisplay = Duration(milliseconds: 550);
@@ -155,18 +164,26 @@ class _IosGlassProgressHudOverlayState<T>
     }
     if (!mounted) return;
 
-    widget.onResult(result, widget.hudController);
+    if (caughtError != null) {
+      widget.hudController.markPartialError(
+        title: 'Operation Failed',
+        subtitle: caughtError.toString(),
+      );
+    } else {
+      widget.onResult(result as T, widget.hudController);
+    }
     unawaited(HapticFeedback.mediumImpact());
 
     if (!mounted) return;
-    if (widget.hudController.status == IosHudStatus.completed) {
+    if (widget.hudController.status == IosHudStatus.completed &&
+        caughtError == null) {
       await Future<void>.delayed(const Duration(milliseconds: 850));
       if (!mounted) return;
-      await _dismissWithExitAnimation(result);
+      await _dismissWithExitAnimation(result as T);
     }
   }
 
-  Future<void> _dismissWithExitAnimation(T result) async {
+  Future<void> _dismissWithExitAnimation(T? result) async {
     if (_exiting || !mounted) return;
     setState(() => _exiting = true);
     await _visibilityCtrl.reverse();
@@ -272,10 +289,10 @@ class _IosGlassProgressHudOverlayState<T>
                     trackColor: c.hairlineDivider,
                   ),
                 ],
-                if (isPartialError && _taskResult != null) ...[
+                if (isPartialError) ...[
                   const SizedBox(height: 14),
                   GestureDetector(
-                    onTap: () => _dismissWithExitAnimation(_taskResult as T),
+                    onTap: () => _dismissWithExitAnimation(_taskResult),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,

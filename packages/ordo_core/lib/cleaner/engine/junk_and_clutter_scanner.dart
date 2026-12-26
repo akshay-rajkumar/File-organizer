@@ -10,6 +10,7 @@ class JunkScanOutput {
   const JunkScanOutput({
     required this.junkItems,
     required this.apkItems,
+    this.installerItems = const [],
     required this.emptyFolders,
     required this.categoryBytes,
     required this.filesScanned,
@@ -17,16 +18,22 @@ class JunkScanOutput {
 
   final List<CleanableItem> junkItems;
   final List<CleanableItem> apkItems;
+  final List<CleanableItem> installerItems;
   final List<CleanableItem> emptyFolders;
   final Map<StorageMediaBucket, int> categoryBytes;
   final int filesScanned;
 }
 
 class JunkAndClutterScanner {
-  JunkAndClutterScanner({CleanerGuard? guard})
-      : guard = guard ?? const CleanerGuard();
+  JunkAndClutterScanner({
+    CleanerGuard? guard,
+    this.includeLinuxInstallers = false,
+    this.includeLinuxSwapAndTilde = false,
+  }) : guard = guard ?? const CleanerGuard();
 
   final CleanerGuard guard;
+  final bool includeLinuxInstallers;
+  final bool includeLinuxSwapAndTilde;
 
   static const Set<String> junkExtensions = {
     'tmp',
@@ -39,22 +46,61 @@ class JunkAndClutterScanner {
     'part',
   };
 
+  static const Set<String> linuxExtraJunkExtensions = {
+    'swp',
+    'swo',
+  };
+
   static const Set<String> apkExtensions = {
     'apk',
     'apks',
     'xapk',
   };
 
+  static const Set<String> linuxInstallerExtensions = {
+    'deb',
+    'rpm',
+    'appimage',
+    'flatpakref',
+    'snap',
+    'run',
+  };
+
+  static final RegExp _installerArchiveNameRegex = RegExp(
+    r'(installer|setup|appimage|bundle|launcher)',
+    caseSensitive: false,
+  );
+
+  static const Set<String> _archiveExtensions = {
+    'zip',
+    'gz',
+    'tgz',
+    'xz',
+    'bz2',
+  };
+
   static bool _isThumbnailDir(String path) {
     final norm = p.posix.normalize(path.replaceAll('\\', '/'));
     return norm.endsWith('/DCIM/.thumbnails') ||
-        norm.endsWith('/Pictures/.thumbnails');
+        norm.endsWith('/Pictures/.thumbnails') ||
+        norm.endsWith('/.cache/thumbnails');
   }
 
   static bool _isInsideThumbnailDir(String filePath) {
     final norm = p.posix.normalize(filePath.replaceAll('\\', '/'));
     return norm.contains('/DCIM/.thumbnails/') ||
-        norm.contains('/Pictures/.thumbnails/');
+        norm.contains('/Pictures/.thumbnails/') ||
+        norm.contains('/.cache/thumbnails/');
+  }
+
+  static bool _isInsideDownloads(String filePath, String rootPath) {
+    final normRoot = p.posix.normalize(rootPath.replaceAll('\\', '/'));
+    final normFile = p.posix.normalize(filePath.replaceAll('\\', '/'));
+    final rel = p.posix.relative(normFile, from: normRoot).toLowerCase();
+    final topSeg = rel.split('/').firstOrNull ?? '';
+    return topSeg == 'download' ||
+        topSeg == 'downloads' ||
+        p.posix.basename(normRoot).toLowerCase() == 'downloads';
   }
 
   static bool _shouldScanApkLocation(String filePath, String rootPath) {
@@ -73,11 +119,13 @@ class JunkAndClutterScanner {
 
   JunkScanOutput scanSync(
     String rootPath, {
+    List<String>? explicitRoots,
     IsScanCancelled? isCancelled,
     CleanScanProgress? onProgress,
   }) {
     final junkItems = <CleanableItem>[];
     final apkItems = <CleanableItem>[];
+    final installerItems = <CleanableItem>[];
     final emptyFolders = <CleanableItem>[];
     final bucketTotals = <StorageMediaBucket, int>{
       for (final b in StorageMediaBucket.values) b: 0,
@@ -175,7 +223,10 @@ class JunkAndClutterScanner {
             ? name.substring(dot + 1).toLowerCase()
             : '';
 
-        final bucket = StorageMediaBucket.fromExtension(ext);
+        final bucket = StorageMediaBucket.fromExtension(
+          ext,
+          includeLinuxInstallers: includeLinuxInstallers,
+        );
         bucketTotals[bucket] = (bucketTotals[bucket] ?? 0) + stat.size;
 
         final modifiedUtc = stat.modified.toUtc();
@@ -197,7 +248,35 @@ class JunkAndClutterScanner {
           continue;
         }
 
+        if (includeLinuxSwapAndTilde && linuxExtraJunkExtensions.contains(ext)) {
+          junkItems.add(
+            CleanableItem(
+              path: entity.path,
+              name: name,
+              sizeBytes: stat.size,
+              modifiedAt: modifiedUtc,
+              category: CleanCategory.junkAndTemp,
+              reason: 'Editor swap file (.$ext)',
+            ),
+          );
+          continue;
+        }
+
         if (name.startsWith('.')) {
+          continue;
+        }
+
+        if (includeLinuxSwapAndTilde && name.endsWith('~')) {
+          junkItems.add(
+            CleanableItem(
+              path: entity.path,
+              name: name,
+              sizeBytes: stat.size,
+              modifiedAt: modifiedUtc,
+              category: CleanCategory.junkAndTemp,
+              reason: 'Backup file (*~)',
+            ),
+          );
           continue;
         }
 
@@ -213,6 +292,36 @@ class JunkAndClutterScanner {
             ),
           );
           continue;
+        }
+
+        if (includeLinuxInstallers && _isInsideDownloads(entity.path, rootPath)) {
+          if (linuxInstallerExtensions.contains(ext)) {
+            installerItems.add(
+              CleanableItem(
+                path: entity.path,
+                name: name,
+                sizeBytes: stat.size,
+                modifiedAt: modifiedUtc,
+                category: CleanCategory.obsoleteInstallers,
+                reason: 'Linux installer package (.$ext)',
+              ),
+            );
+            continue;
+          }
+          if (_archiveExtensions.contains(ext) &&
+              _installerArchiveNameRegex.hasMatch(name)) {
+            installerItems.add(
+              CleanableItem(
+                path: entity.path,
+                name: name,
+                sizeBytes: stat.size,
+                modifiedAt: modifiedUtc,
+                category: CleanCategory.obsoleteInstallers,
+                reason: 'Installer archive in Downloads',
+              ),
+            );
+            continue;
+          }
         }
 
         if (apkExtensions.contains(ext) &&
@@ -257,13 +366,18 @@ class JunkAndClutterScanner {
       return !hasLiveChild;
     }
 
-    final root = Directory(rootPath);
-    if (root.existsSync()) {
-      walkDir(root, isRoot: true);
+    final scanRoots = explicitRoots ?? [rootPath];
+    for (final scanRoot in scanRoots) {
+      if (isCancelled?.call() == true) break;
+      final root = Directory(scanRoot);
+      if (root.existsSync()) {
+        walkDir(root, isRoot: true);
+      }
     }
 
     junkItems.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
     apkItems.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+    installerItems.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
     // Sort empty folders deepest-first so nested trees delete cleanly.
     emptyFolders.sort((a, b) => b.path.length.compareTo(a.path.length));
 
@@ -271,6 +385,7 @@ class JunkAndClutterScanner {
     return JunkScanOutput(
       junkItems: List<CleanableItem>.unmodifiable(junkItems),
       apkItems: List<CleanableItem>.unmodifiable(apkItems),
+      installerItems: List<CleanableItem>.unmodifiable(installerItems),
       emptyFolders: List<CleanableItem>.unmodifiable(emptyFolders),
       categoryBytes: Map<StorageMediaBucket, int>.unmodifiable(bucketTotals),
       filesScanned: filesScanned,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -9,7 +10,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:ordo_core/ordo_core.dart';
 
+import '../controllers/desktop_cleaner_controller.dart';
 import '../controllers/ordo_controller.dart';
+
+part 'desktop_clean_tab.dart';
+part 'desktop_file_details_sheet.dart';
+part 'desktop_progress_hud.dart';
 
 const List<String> _kUiFontFallback = [
   'Inter',
@@ -355,6 +361,12 @@ class _OrdoShell extends StatefulWidget {
 class _OrdoShellState extends State<_OrdoShell> {
   int _selectedTab = 0;
 
+  void _selectTab(int index) {
+    if (_selectedTab == index) return;
+    HapticFeedback.selectionClick();
+    setState(() => _selectedTab = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -367,25 +379,12 @@ class _OrdoShellState extends State<_OrdoShell> {
         final activeBatches =
             ctrl.historyEntries.where((e) => !e.undone).length;
 
-        final Widget activePage = switch (_selectedTab) {
-          0 => _OrganizePage(
-              key: const ValueKey('tab_organize'),
-              controller: ctrl,
-            ),
-          1 => _HistoryPage(
-              key: const ValueKey('tab_history'),
-              controller: ctrl,
-            ),
-          _ => _RulesPage(
-              key: const ValueKey('tab_rules'),
-              controller: ctrl,
-            ),
-        };
-
         return GlassPage(
-          background: _MacAmbientBackground(
-            isDark: isDark,
-            reduceTransparency: reduceTransparency,
+          background: RepaintBoundary(
+            child: _MacAmbientBackground(
+              isDark: isDark,
+              reduceTransparency: reduceTransparency,
+            ),
           ),
           child: Scaffold(
             backgroundColor: Colors.transparent,
@@ -394,39 +393,50 @@ class _OrdoShellState extends State<_OrdoShell> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _MacSidebar(
-                    selectedIndex: _selectedTab,
-                    activeBatchCount: activeBatches,
-                    isDark: isDark,
-                    reduceTransparency: reduceTransparency,
-                    onSelectTab: (index) =>
-                        setState(() => _selectedTab = index),
-                    onToggleTheme: () => ctrl.setDarkMode(!isDark),
+                  RepaintBoundary(
+                    child: _MacSidebar(
+                      selectedIndex: _selectedTab,
+                      activeBatchCount: activeBatches,
+                      isDark: isDark,
+                      reduceTransparency: reduceTransparency,
+                      onSelectTab: _selectTab,
+                      onToggleTheme: () => ctrl.setDarkMode(!isDark),
+                    ),
                   ),
                   Container(width: 1, color: c.cardBorder),
                   Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      layoutBuilder: (currentChild, previousChildren) => Stack(
-                        alignment: Alignment.topCenter,
-                        children: <Widget>[
-                          ...previousChildren,
-                          ?currentChild,
+                    child: _TabEntranceAnimator(
+                      activeIndex: _selectedTab,
+                      child: IndexedStack(
+                        index: _selectedTab,
+                        children: [
+                          RepaintBoundary(
+                            child: _OrganizePage(
+                              key: const ValueKey('tab_organize'),
+                              controller: ctrl,
+                              onConfigureAi: () => _selectTab(3),
+                            ),
+                          ),
+                          RepaintBoundary(
+                            child: _DesktopCleanTab(
+                              key: const ValueKey('tab_clean'),
+                              controller: ctrl,
+                            ),
+                          ),
+                          RepaintBoundary(
+                            child: _HistoryPage(
+                              key: const ValueKey('tab_history'),
+                              controller: ctrl,
+                            ),
+                          ),
+                          RepaintBoundary(
+                            child: _RulesPage(
+                              key: const ValueKey('tab_rules'),
+                              controller: ctrl,
+                            ),
+                          ),
                         ],
                       ),
-                      transitionBuilder: (child, animation) {
-                        return FadeTransition(
-                          opacity: animation,
-                          child: ScaleTransition(
-                            scale: Tween<double>(begin: 0.99, end: 1.0)
-                                .animate(animation),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: activePage,
                     ),
                   ),
                 ],
@@ -435,6 +445,63 @@ class _OrdoShellState extends State<_OrdoShell> {
           ),
         );
       },
+    );
+  }
+}
+
+class _TabEntranceAnimator extends StatefulWidget {
+  const _TabEntranceAnimator({
+    required this.activeIndex,
+    required this.child,
+  });
+
+  final int activeIndex;
+  final Widget child;
+
+  @override
+  State<_TabEntranceAnimator> createState() => _TabEntranceAnimatorState();
+}
+
+class _TabEntranceAnimatorState extends State<_TabEntranceAnimator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+    value: 1.0,
+  );
+
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.90,
+    end: 1.0,
+  ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
+
+  late final Animation<Offset> _slide = Tween<Offset>(
+    begin: const Offset(0, 0.008),
+    end: Offset.zero,
+  ).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic));
+
+  @override
+  void didUpdateWidget(covariant _TabEntranceAnimator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      _anim.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -465,7 +532,7 @@ class _MacSidebar extends StatelessWidget {
             : const Color(0xFFF6F6FA).withValues(alpha: 0.66));
 
     final content = Container(
-      width: 210,
+      width: 216,
       color: sidebarFill,
       padding: const EdgeInsets.fromLTRB(14, 22, 14, 18),
       child: Column(
@@ -476,23 +543,22 @@ class _MacSidebar extends StatelessWidget {
                 child: Row(
                   children: [
                     Container(
-                      width: 28,
-                      height: 28,
+                      width: 30,
+                      height: 30,
                       decoration: BoxDecoration(
-                        color: _kMacBlue,
                         borderRadius: BorderRadius.circular(8),
                         boxShadow: [
                           BoxShadow(
-                            color: _kMacBlue.withValues(alpha: 0.25),
-                            blurRadius: 8,
+                            color: _kMacBlue.withValues(alpha: 0.30),
+                            blurRadius: 10,
                             offset: const Offset(0, 2),
                           ),
                         ],
                       ),
-                      child: const Icon(
-                        CupertinoIcons.folder_fill,
-                        size: 16,
-                        color: Colors.white,
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        'assets/branding/ordo_icon.png',
+                        fit: BoxFit.cover,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -521,20 +587,28 @@ class _MacSidebar extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               _SidebarNavItem(
-                icon: CupertinoIcons.clock_fill,
-                label: 'History & Undo',
-                badgeCount: activeBatchCount,
+                icon: CupertinoIcons.sparkles,
+                label: 'Clean',
                 selected: selectedIndex == 1,
                 isDark: isDark,
                 onTap: () => onSelectTab(1),
               ),
               const SizedBox(height: 4),
               _SidebarNavItem(
-                icon: CupertinoIcons.slider_horizontal_3,
-                label: 'Rules & AI',
+                icon: CupertinoIcons.clock_fill,
+                label: 'History & Undo',
+                badgeCount: activeBatchCount,
                 selected: selectedIndex == 2,
                 isDark: isDark,
                 onTap: () => onSelectTab(2),
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: CupertinoIcons.slider_horizontal_3,
+                label: 'Rules & AI',
+                selected: selectedIndex == 3,
+                isDark: isDark,
+                onTap: () => onSelectTab(3),
               ),
               const Spacer(),
               _SidebarThemeToggle(
@@ -960,9 +1034,14 @@ class _MacPullDownButton<T> extends StatelessWidget {
 }
 
 class _OrganizePage extends StatefulWidget {
-  const _OrganizePage({super.key, required this.controller});
+  const _OrganizePage({
+    super.key,
+    required this.controller,
+    required this.onConfigureAi,
+  });
 
   final OrdoController controller;
+  final VoidCallback onConfigureAi;
 
   @override
   State<_OrganizePage> createState() => _OrganizePageState();
@@ -1034,7 +1113,33 @@ class _OrganizePageState extends State<_OrganizePage> {
           tintColor: _kMacBlue,
           onPressed: () async {
             Navigator.of(context).pop();
-            final batch = await ctrl.executeSelected();
+            final batch = await showDesktopOperationHud<BatchLog?>(
+              context: context,
+              appController: ctrl,
+              activeTitle: 'Organizing...',
+              initialTotal: count,
+              accentColor: _kMacBlue,
+              task: (_) => ctrl.executeSelected(),
+              onResult: (res, hud) {
+                if (res == null) {
+                  hud.markPartialError(
+                    title: 'Organize Failed',
+                    subtitle: ctrl.errorMessage ?? 'Could not move files.',
+                  );
+                } else if (res.failureCount > 0) {
+                  hud.markPartialError(
+                    title: 'Partially Organized',
+                    subtitle:
+                        '${res.successCount} moved, ${res.failureCount} failed.',
+                  );
+                } else {
+                  hud.markCompleted(
+                    title: 'Organized',
+                    subtitle: 'Moved ${res.successCount} file(s) safely',
+                  );
+                }
+              },
+            );
             if (!mounted || batch == null) return;
             GlassToast.show(
               context,
@@ -1081,6 +1186,58 @@ class _OrganizePageState extends State<_OrganizePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Top Header Row: Title + Folder Summary on left, `• AI` Pull-Down on right
+              Row(
+                children: [
+                  Text(
+                    'Organize',
+                    style: _MacTypography.title(isDark).copyWith(fontSize: 22),
+                  ),
+                  if (ctrl.activeSummary != null) ...[
+                    const SizedBox(width: 10),
+                    _MutedPill(
+                      label:
+                          '${ctrl.activeSummary!.fileCount} files · ${DesktopCleanerController.formatBytes(ctrl.activeSummary!.totalBytes)}',
+                      bgColor: c.skipBg,
+                      fgColor: c.secondaryText,
+                    ),
+                  ],
+                  const Spacer(),
+                  _AiPullDownButton(
+                    controller: ctrl,
+                    onConfigureAi: widget.onConfigureAi,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Quick Folder Strip (Downloads, Documents, Pictures, Browse...)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final quick in ctrl.quickDirectories)
+                    _QuickFolderChip(
+                      label: quick.label,
+                      selected: p.equals(ctrl.targetDirectory, quick.path),
+                      isDark: isDark,
+                      onTap: () {
+                        _dirController.text = quick.path;
+                        ctrl.setTargetDirectory(quick.path);
+                      },
+                    ),
+                  _QuickFolderChip(
+                    label: 'Browse...',
+                    icon: CupertinoIcons.folder_open,
+                    selected: false,
+                    isDark: isDark,
+                    onTap: _pickFolder,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
               // Bar 1 (Unified Toolbar): Path pill with inline Browse + Scan + Apply
               Row(
                 children: [
@@ -1278,7 +1435,6 @@ class _OrganizePageState extends State<_OrganizePage> {
                           _MacPullDownOption(value: 90, label: '90d'),
                         ],
                       ),
-                      _AiPopoverButton(controller: ctrl),
                     ],
                   ),
                 ],
@@ -1413,6 +1569,32 @@ class _OrganizePageState extends State<_OrganizePage> {
                                       onCopyPath: () => _copySourcePath(
                                         ctrl.filteredOperations[i].sourcePath,
                                       ),
+                                      onReveal: () async {
+                                        final ok = await ctrl.revealInFileManager(
+                                          ctrl.filteredOperations[i].sourcePath,
+                                        );
+                                        if (!ok && context.mounted) {
+                                          GlassToast.show(
+                                            context,
+                                            message:
+                                                'Could not open file manager',
+                                            type: GlassToastType.warning,
+                                          );
+                                        }
+                                      },
+                                      onDetails: () =>
+                                          _showDesktopFileDetailsSheet(
+                                        context: context,
+                                        controller: ctrl,
+                                        operation: ctrl.filteredOperations[i],
+                                        targetDirectory: plan.targetDirectory,
+                                      ),
+                                      onDelete: () =>
+                                          _confirmAndDeleteProposedFile(
+                                        context: context,
+                                        controller: ctrl,
+                                        operation: ctrl.filteredOperations[i],
+                                      ),
                                     ),
                                   ],
                                 ],
@@ -1507,10 +1689,85 @@ class _SubtleTextLinkState extends State<_SubtleTextLink> {
   }
 }
 
-class _AiPopoverButton extends StatelessWidget {
-  const _AiPopoverButton({required this.controller});
+class _QuickFolderChip extends StatefulWidget {
+  const _QuickFolderChip({
+    required this.label,
+    required this.selected,
+    required this.isDark,
+    required this.onTap,
+    this.icon = CupertinoIcons.folder_fill,
+  });
+
+  final String label;
+  final bool selected;
+  final bool isDark;
+  final VoidCallback onTap;
+  final IconData icon;
+
+  @override
+  State<_QuickFolderChip> createState() => _QuickFolderChipState();
+}
+
+class _QuickFolderChipState extends State<_QuickFolderChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _MacColors(widget.isDark);
+    final bg = widget.selected
+        ? _kMacBlue.withValues(alpha: widget.isDark ? 0.22 : 0.14)
+        : (_hovered ? c.iconButtonHoverBg : c.cardSurface);
+    final border = widget.selected
+        ? _kMacBlue.withValues(alpha: 0.45)
+        : c.cardBorder;
+    final fg = widget.selected
+        ? (widget.isDark ? const Color(0xFFF5F5F7) : const Color(0xFF0055B3))
+        : c.primaryText;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: border, width: 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.icon,
+                size: 13,
+                color: widget.selected ? _kMacBlue : c.iconMuted,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                widget.label,
+                style: _MacTypography.button(widget.isDark, color: fg)
+                    .copyWith(fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AiPullDownButton extends StatelessWidget {
+  const _AiPullDownButton({
+    required this.controller,
+    required this.onConfigureAi,
+  });
 
   final OrdoController controller;
+  final VoidCallback onConfigureAi;
 
   @override
   Widget build(BuildContext context) {
@@ -1531,19 +1788,24 @@ class _AiPopoverButton extends StatelessWidget {
               CupertinoColors.systemRed,
           };
 
-    return GlassPopover(
-      showArrow: true,
-      popoverWidth: 330,
-      quality: reduceTransparency ? GlassQuality.minimal : null,
+    return GlassMenu(
+      useRootOverlay: true,
+      menuWidth: 256,
+      menuBorderRadius: 18,
+      menuPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      opaqueColor: c.menuOpaqueColor,
+      border: BorderSide(color: c.overlayBorder, width: 1),
+      selectionColor: _kMacBlue.withValues(alpha: isDark ? 0.24 : 0.14),
       settings: c.overlaySettings,
-      triggerBuilder: (ctx, toggle) => GlassButton.custom(
-        onTap: toggle,
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      triggerBuilder: (ctx, toggleMenu) => GlassButton.custom(
+        onTap: toggleMenu,
         useOwnLayer: !reduceTransparency,
         surfaceStyle: c.floatingSurfaceStyle,
         color: reduceTransparency ? c.solidButtonFill : null,
         size: GlassButtonSize.small,
         interactionScale: 0.985,
-        stretch: 0.1,
+        stretch: 0.08,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1555,159 +1817,89 @@ class _AiPopoverButton extends StatelessWidget {
                 color: dotColor,
               ),
             ),
-            const SizedBox(width: 7),
-            Text(
-              controller.aiBadgeLabel,
-              style: _MacTypography.button(isDark),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 11,
-              color: c.iconMuted,
-            ),
+            const SizedBox(width: 6),
+            Text('AI', style: _MacTypography.button(isDark)),
+            const SizedBox(width: 5),
+            Icon(CupertinoIcons.chevron_down, size: 11, color: c.iconMuted),
           ],
         ),
       ),
-      contentBuilder: (popCtx, close) {
-        final innerCard = Container(
-          decoration: BoxDecoration(
-            color: c.popoverFill,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: c.overlayBorder, width: 1),
+      items: [
+        GlassMenuItem(
+          title: controller.aiBadgeLabel,
+          subtitle: controller.aiModel,
+          icon: Icon(
+            CupertinoIcons.circle_fill,
+            size: 10,
+            color: dotColor,
           ),
-          padding: const EdgeInsets.all(14),
-          child: ListenableBuilder(
-            listenable: controller,
-            builder: (_, _) {
-              final curState = controller.effectiveConnectionState;
-              final (curBg, curFg) = switch (curState) {
-                AiConnectionState.connected => (c.activeBg, c.activeFg),
-                AiConnectionState.missingKey ||
-                AiConnectionState.rateLimited =>
-                  (c.warningBg, c.warningFg),
-                AiConnectionState.invalidKey ||
-                AiConnectionState.offline =>
-                  (c.offlineBg, c.offlineFg),
-              };
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '${controller.aiProvider.shortLabel.toUpperCase()} AI',
-                          overflow: TextOverflow.ellipsis,
-                          style: _MacTypography.microLabel(isDark),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _MutedPill(
-                        label: controller.aiBadgeLabel,
-                        bgColor: curBg,
-                        fgColor: curFg,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'AI Smart Sort',
-                          style: _MacTypography.body(isDark),
-                        ),
-                      ),
-                      GlassSwitch(
-                        value: controller.useAi,
-                        onChanged: controller.setAiEnabled,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'AI Auto-Rename',
-                          style: _MacTypography.body(isDark).copyWith(
-                            color: controller.useAi
-                                ? c.primaryText
-                                : c.secondaryText,
-                          ),
-                        ),
-                      ),
-                      GlassSwitch(
-                        value: controller.allowAutoRename,
-                        onChanged: controller.useAi
-                            ? controller.setAllowAutoRename
-                            : null,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              controller.aiModel,
-                              style: _MacTypography.mono(isDark, fontSize: 11.5),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (controller.aiProvider.requiresApiKey) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                controller.sendFileSnippetsToCloud
-                                    ? 'Cloud snippets enabled'
-                                    : 'Filenames only (private)',
-                                style: _MacTypography.secondary(isDark)
-                                    .copyWith(fontSize: 11),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      GlassButton.custom(
-                        onTap: () => controller.testAiConnection(),
-                        enabled: !controller.checkingAi,
-                        surfaceStyle: GlassSurfaceStyle.solid,
-                        color: c.inputFill,
-                        size: GlassButtonSize.mini,
-                        child: Text(
-                          controller.checkingAi ? 'Checking...' : 'Re-check',
-                          style: _MacTypography.button(isDark)
-                              .copyWith(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
+          titleStyle: _MacTypography.button(isDark),
+          subtitleStyle: _MacTypography.mono(
+            isDark,
+            fontSize: 11,
+            color: c.secondaryText,
           ),
-        );
-
-        return InheritedGlassSurfaceStyle(
-          surfaceStyle: GlassSurfaceStyle.solid,
-          child: DefaultTextStyle(
-            style: _MacTypography.base(isDark),
-            child: reduceTransparency
-                ? innerCard
-                : ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: innerCard,
-                    ),
-                  ),
+          trailing: Icon(
+            CupertinoIcons.arrow_clockwise,
+            size: 13,
+            color: c.iconMuted,
           ),
-        );
-      },
+          onTap: () => controller.testAiConnection(),
+        ),
+        GlassMenuDivider(
+          height: 9,
+          indent: 12,
+          color: c.hairlineDivider,
+        ),
+        GlassMenuItem(
+          title: 'AI Smart Sort',
+          isSelected: controller.useAi,
+          icon: const Icon(CupertinoIcons.sparkles),
+          iconColor: controller.useAi ? _kMacBlue : c.iconMuted,
+          titleStyle: _MacTypography.button(isDark),
+          trailing: controller.useAi
+              ? const Icon(
+                  CupertinoIcons.check_mark,
+                  size: 14,
+                  color: _kMacBlue,
+                )
+              : null,
+          onTap: () => controller.setAiEnabled(!controller.useAi),
+        ),
+        GlassMenuItem(
+          title: 'AI Auto-Rename',
+          enabled: controller.useAi,
+          isSelected: controller.useAi && controller.allowAutoRename,
+          icon: const Icon(CupertinoIcons.pencil),
+          iconColor: controller.useAi && controller.allowAutoRename
+              ? _kMacBlue
+              : c.iconMuted,
+          titleStyle: _MacTypography.button(
+            isDark,
+            color: controller.useAi ? c.primaryText : c.disabledText,
+          ),
+          trailing: controller.useAi && controller.allowAutoRename
+              ? const Icon(
+                  CupertinoIcons.check_mark,
+                  size: 14,
+                  color: _kMacBlue,
+                )
+              : null,
+          onTap: () => controller.setAllowAutoRename(!controller.allowAutoRename),
+        ),
+        GlassMenuDivider(
+          height: 9,
+          indent: 12,
+          color: c.hairlineDivider,
+        ),
+        GlassMenuItem(
+          title: 'Configure AI Settings',
+          icon: const Icon(CupertinoIcons.slider_horizontal_3),
+          iconColor: c.iconMuted,
+          titleStyle: _MacTypography.button(isDark),
+          onTap: onConfigureAi,
+        ),
+      ],
     );
   }
 }
@@ -1724,6 +1916,9 @@ class _FilePreviewRow extends StatefulWidget {
     required this.onExclude,
     required this.onOverrideCategory,
     required this.onCopyPath,
+    required this.onReveal,
+    required this.onDetails,
+    required this.onDelete,
   });
 
   final MoveOperation operation;
@@ -1736,6 +1931,9 @@ class _FilePreviewRow extends StatefulWidget {
   final VoidCallback onExclude;
   final ValueChanged<String> onOverrideCategory;
   final VoidCallback onCopyPath;
+  final VoidCallback onReveal;
+  final VoidCallback onDetails;
+  final VoidCallback onDelete;
 
   @override
   State<_FilePreviewRow> createState() => _FilePreviewRowState();
@@ -1866,11 +2064,25 @@ class _FilePreviewRowState extends State<_FilePreviewRow> {
                     onTap: widget.onExclude,
                   ),
                 GlassMenuItem(
+                  title: 'Reveal in File Manager',
+                  icon: const Icon(CupertinoIcons.folder_open),
+                  iconColor: c.iconPrimary,
+                  titleStyle: _MacTypography.button(isDark),
+                  onTap: widget.onReveal,
+                ),
+                GlassMenuItem(
                   title: 'Copy full path',
                   icon: const Icon(CupertinoIcons.doc_on_clipboard),
                   iconColor: c.iconPrimary,
                   titleStyle: _MacTypography.button(isDark),
                   onTap: widget.onCopyPath,
+                ),
+                GlassMenuItem(
+                  title: 'Details',
+                  icon: const Icon(CupertinoIcons.info_circle),
+                  iconColor: c.iconPrimary,
+                  titleStyle: _MacTypography.button(isDark),
+                  onTap: widget.onDetails,
                 ),
                 if (!isSkip)
                   GlassMenuItem(
@@ -1903,6 +2115,26 @@ class _FilePreviewRowState extends State<_FilePreviewRow> {
                         ),
                     ],
                   ),
+                GlassMenuDivider(
+                  height: 9,
+                  indent: 12,
+                  color: c.hairlineDivider,
+                ),
+                GlassMenuItem(
+                  title: 'Delete',
+                  isDestructive: true,
+                  icon: Icon(
+                    CupertinoIcons.trash,
+                    size: 17,
+                    color: c.destructiveRed,
+                  ),
+                  iconColor: c.destructiveRed,
+                  titleStyle: _MacTypography.button(
+                    isDark,
+                    color: c.destructiveRed,
+                  ),
+                  onTap: widget.onDelete,
+                ),
               ],
             ),
           ],
@@ -2030,9 +2262,35 @@ class _HistoryPage extends StatelessWidget {
           isPrimary: true,
           onPressed: () async {
             Navigator.of(context).pop();
-            final result = batchId == null
-                ? await controller.undoLast()
-                : await controller.undoBatch(batchId);
+            final result = await showDesktopOperationHud<BatchLog?>(
+              context: context,
+              appController: controller,
+              activeTitle: 'Restoring...',
+              initialTotal: 1,
+              accentColor: _kMacBlue,
+              task: (_) => batchId == null
+                  ? controller.undoLast()
+                  : controller.undoBatch(batchId),
+              onResult: (res, hud) {
+                if (res == null) {
+                  hud.markPartialError(
+                    title: 'Undo Failed',
+                    subtitle: controller.errorMessage ?? 'Could not undo batch.',
+                  );
+                } else if (res.failureCount > 0) {
+                  hud.markPartialError(
+                    title: 'Partially Restored',
+                    subtitle:
+                        '${res.successCount} restored, ${res.failureCount} failed.',
+                  );
+                } else {
+                  hud.markCompleted(
+                    title: 'Restored',
+                    subtitle: 'Restored ${res.successCount} file(s)',
+                  );
+                }
+              },
+            );
             if (!context.mounted || result == null) return;
             GlassToast.show(
               context,
@@ -3273,6 +3531,50 @@ class _RulesPageState extends State<_RulesPage> {
                         },
                       ),
                     ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // About Ordo
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text('ABOUT ORDO', style: _MacTypography.microLabel(isDark)),
+              ),
+              const SizedBox(height: 8),
+              GlassGroupedSection(
+                surfaceStyle: GlassSurfaceStyle.solid,
+                color: c.cardSurface,
+                margin: EdgeInsets.zero,
+                children: [
+                  GlassListTile(
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _kMacBlue.withValues(alpha: 0.28),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        'assets/branding/ordo_icon.png',
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    title: Text(
+                      'Ordo — Smart File & Storage Cleaner',
+                      style: _MacTypography.body(isDark),
+                    ),
+                    subtitle: Text(
+                      'Version 1.0.0 · Linux Desktop · 100% Local-First Privacy',
+                      style: _MacTypography.secondary(isDark),
+                    ),
+                  ),
                 ],
               ),
             ],

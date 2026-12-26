@@ -129,6 +129,10 @@ class _IosCleanTab extends StatelessWidget {
                           HapticFeedback.selectionClick();
                           cleaner.cancelScan();
                         },
+                        onExploreFolderSpace: () {
+                          HapticFeedback.selectionClick();
+                          _openFolderSpaceAnalyzer(context);
+                        },
                       ),
                     ),
 
@@ -214,16 +218,107 @@ class _IosCleanTab extends StatelessWidget {
                             reduceTransparency: reduceTransparency,
                             icon: CupertinoIcons.chat_bubble_2_fill,
                             badgeColor: const Color(0xFF32D74B),
-                            title: 'WhatsApp Media',
-                            subtitle: result == null
-                                ? 'Sent & received media buckets'
-                                : result.whatsappBuckets.isEmpty
-                                    ? 'WhatsApp media folder not found'
-                                    : '${result.whatsappItemCount} item(s) · ${CleanerController.formatBytes(result.whatsappReclaimableBytes)}',
-                            onTap: () => _openReviewSheet(
-                              context,
-                              _CleanReviewKind.whatsappMedia,
-                            ),
+                            title: 'WhatsApp & App Media',
+                            subtitle: () {
+                              final appScan = result?.appMediaScan;
+                              if (result == null) {
+                                return 'WhatsApp, Telegram, Instagram & app media';
+                              }
+                              if (appScan != null && appScan.apps.isNotEmpty) {
+                                final names = appScan.apps
+                                    .map((a) => a.displayName)
+                                    .take(2)
+                                    .join(', ');
+                                final more = appScan.apps.length > 2
+                                    ? ' +${appScan.apps.length - 2}'
+                                    : '';
+                                return '$names$more · ${appScan.totalItemCount} item(s) · ${CleanerController.formatBytes(appScan.totalBytes)}';
+                              }
+                              if (result.whatsappBuckets.isNotEmpty) {
+                                return '${result.whatsappItemCount} item(s) · ${CleanerController.formatBytes(result.whatsappReclaimableBytes)}';
+                              }
+                              return 'No app media folders found';
+                            }(),
+                            onTap: () => _openAppMediaSheet(context),
+                          ),
+                          Builder(
+                            builder: (_) {
+                              final shotScan = cleaner.screenshotScan;
+                              return GlassListTile(
+                                leading: const _CategoryBadgeIcon(
+                                  icon: CupertinoIcons.photo_on_rectangle,
+                                  color: Color(0xFFFF375F),
+                                ),
+                                title: Text(
+                                  'Smart Screenshots',
+                                  style: _IosTypography.body(isDark),
+                                ),
+                                subtitle: Text(
+                                  shotScan == null
+                                      ? 'Age-grouped screenshots with visual preview'
+                                      : shotScan.items.isEmpty
+                                          ? 'No screenshots found'
+                                          : '${shotScan.items.length} screenshot(s) · ${CleanerController.formatBytes(shotScan.totalBytes)}',
+                                  style: _IosTypography.secondary(isDark),
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (shotScan != null &&
+                                        shotScan.olderThan30DaysCount > 0) ...[
+                                      _MutedPill(
+                                        label:
+                                            '${shotScan.olderThan30DaysCount} older than 30d',
+                                        bgColor: c.warningBg,
+                                        fgColor: c.warningFg,
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Icon(
+                                      CupertinoIcons.chevron_right,
+                                      size: 16,
+                                      color: c.tertiaryText,
+                                    ),
+                                  ],
+                                ),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  _openScreenshotsSheet(context);
+                                },
+                              );
+                            },
+                          ),
+                          Builder(
+                            builder: (_) {
+                              final archScan = cleaner.redundantArchiveScan;
+                              return GlassListTile(
+                                leading: const _CategoryBadgeIcon(
+                                  icon: CupertinoIcons.archivebox_fill,
+                                  color: Color(0xFF64D2FF),
+                                ),
+                                title: Text(
+                                  'Redundant Archives',
+                                  style: _IosTypography.body(isDark),
+                                ),
+                                subtitle: Text(
+                                  archScan == null
+                                      ? 'Already-extracted .zip & .tar.gz archives'
+                                      : archScan.items.isEmpty
+                                          ? 'No redundant archives'
+                                          : '${archScan.items.length} extracted archive(s) · ${CleanerController.formatBytes(archScan.totalReclaimableBytes)} reclaimable',
+                                  style: _IosTypography.secondary(isDark),
+                                ),
+                                trailing: Icon(
+                                  CupertinoIcons.chevron_right,
+                                  size: 16,
+                                  color: c.tertiaryText,
+                                ),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  _openRedundantArchivesSheet(context);
+                                },
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -347,6 +442,92 @@ class _IosCleanTab extends StatelessWidget {
       ),
     );
   }
+
+  void _openScreenshotsSheet(BuildContext context) {
+    final cleaner = controller.cleaner;
+    final isDark = controller.isDarkMode;
+    final reduceTransparency = controller.reduceTransparency;
+
+    GlassModalSheet.show<void>(
+      context: context,
+      detents: const {GlassSheetDetent.fitted},
+      surfaceStyle: GlassSurfaceStyle.solid,
+      expandedColor: const Color(0xFFF6F6F9),
+      expandedDarkColor: const Color(0xFF1C1C1E),
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: _IosTypography.base(isDark),
+          child: _ScreenshotCleanerSheet(
+            controller: controller,
+            cleaner: cleaner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openAppMediaSheet(BuildContext context) {
+    final cleaner = controller.cleaner;
+    final isDark = controller.isDarkMode;
+    final reduceTransparency = controller.reduceTransparency;
+
+    GlassModalSheet.show<void>(
+      context: context,
+      detents: const {GlassSheetDetent.fitted},
+      surfaceStyle: GlassSurfaceStyle.solid,
+      expandedColor: const Color(0xFFF6F6F9),
+      expandedDarkColor: const Color(0xFF1C1C1E),
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: _IosTypography.base(isDark),
+          child: _AppMediaCleanerSheet(
+            controller: controller,
+            cleaner: cleaner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openRedundantArchivesSheet(BuildContext context) {
+    final cleaner = controller.cleaner;
+    final isDark = controller.isDarkMode;
+    final reduceTransparency = controller.reduceTransparency;
+
+    GlassModalSheet.show<void>(
+      context: context,
+      detents: const {GlassSheetDetent.fitted},
+      surfaceStyle: GlassSurfaceStyle.solid,
+      expandedColor: const Color(0xFFF6F6F9),
+      expandedDarkColor: const Color(0xFF1C1C1E),
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: DefaultTextStyle(
+          style: _IosTypography.base(isDark),
+          child: _RedundantArchiveSheet(
+            controller: controller,
+            cleaner: cleaner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openFolderSpaceAnalyzer(BuildContext context) {
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => _FolderSpaceAnalyzerPage(
+          controller: controller,
+          cleaner: controller.cleaner,
+        ),
+      ),
+    );
+  }
 }
 
 class _CategoryBadgeIcon extends StatelessWidget {
@@ -382,6 +563,7 @@ class _StorageOverviewCard extends StatelessWidget {
     required this.reduceTransparency,
     required this.onScanTap,
     required this.onCancelTap,
+    required this.onExploreFolderSpace,
   });
 
   final StorageBreakdown? breakdown;
@@ -393,6 +575,7 @@ class _StorageOverviewCard extends StatelessWidget {
   final bool reduceTransparency;
   final VoidCallback onScanTap;
   final VoidCallback onCancelTap;
+  final VoidCallback onExploreFolderSpace;
 
   static const Map<StorageMediaBucket, Color> _bucketColors = {
     StorageMediaBucket.videos: Color(0xFFFF375F),
@@ -557,7 +740,54 @@ class _StorageOverviewCard extends StatelessWidget {
               style: _IosTypography.secondary(isDark).copyWith(fontSize: 12),
             ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onExploreFolderSpace,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: ShapeDecoration(
+                color: c.inputFill,
+                shape: ContinuousRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              child: Row(
+                children: [
+                  _CategoryBadgeIcon(
+                    icon: CupertinoIcons.chart_pie_fill,
+                    color: c.accentBlue,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Explore Folder Space',
+                          style: _IosTypography.body(isDark),
+                        ),
+                        Text(
+                          'Inspect what\'s using storage & 7-day heavy files',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _IosTypography.secondary(isDark)
+                              .copyWith(fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    CupertinoIcons.chevron_right,
+                    size: 16,
+                    color: c.tertiaryText,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 14),
           if (isScanning)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -650,10 +880,47 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   _CleanSortMode _sortMode = _CleanSortMode.largest;
+  bool _gridMode = false;
   final Set<String> _expandedBuckets = {
     WhatsAppMediaScanner.sentVideosBucket,
     WhatsAppMediaScanner.receivedVideosBucket,
   };
+
+  static bool _isVisualMedia(String path) =>
+      AppMediaScanner.isImagePath(path) || AppMediaScanner.isVideoPath(path);
+
+  void _openItemDetails(CleanableItem item, String categoryLabel) {
+    _showFileDetailsSheet(
+      context: context,
+      controller: widget.controller,
+      operation: MoveOperation(
+        sourcePath: item.path,
+        destinationPath: item.path,
+        category: categoryLabel,
+        action: OperationAction.skip,
+        reason: item.reason,
+        usedAi: false,
+      ),
+      targetDirectory: p.dirname(item.path),
+      onDeleted: () => unawaited(
+        widget.cleaner.recordExternalDeletedPaths({item.path}),
+      ),
+    );
+  }
+
+  void _openItemPreview(List<CleanableItem> pool, CleanableItem item) {
+    final mediaPool =
+        pool.where((e) => _isVisualMedia(e.path)).toList(growable: false);
+    if (mediaPool.isEmpty) return;
+    final idx = mediaPool.indexWhere((e) => e.path == item.path);
+    showUnifiedMediaPreviewLightbox(
+      context: context,
+      controller: widget.controller,
+      cleaner: widget.cleaner,
+      items: mediaPool,
+      initialIndex: idx < 0 ? 0 : idx,
+    );
+  }
 
   @override
   void dispose() {
@@ -829,6 +1096,20 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                         ],
                       ),
                     ),
+                    if (widget.kind == _CleanReviewKind.largeFiles &&
+                        allKindItems.any((e) => _isVisualMedia(e.path))) ...[
+                      _IosCircleIconButton(
+                        icon: _gridMode
+                            ? CupertinoIcons.list_bullet
+                            : CupertinoIcons.square_grid_2x2_fill,
+                        isDark: isDark,
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _gridMode = !_gridMode);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     _IosCircleIconButton(
                       icon: CupertinoIcons.xmark,
                       isDark: isDark,
@@ -1193,15 +1474,35 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                     item: group.files[i],
                     selected: widget.cleaner.isSelected(group.files[i].path),
                     isDark: isDark,
-                    tagLabel: i == 0 && !widget.cleaner.isSelected(group.files[i].path)
-                        ? 'Keep Oldest'
-                        : null,
+                    cleaner: widget.cleaner,
+                    controller: widget.controller,
+                    reduceTransparency: widget.controller.reduceTransparency,
+                    tagLabel:
+                        i == 0 && !widget.cleaner.isSelected(group.files[i].path)
+                            ? 'Keep Oldest'
+                            : null,
                     tagBg: c.activeBg,
                     tagFg: c.activeFg,
                     onTap: () {
                       HapticFeedback.selectionClick();
                       widget.cleaner.toggleDuplicateItem(group, group.files[i]);
                     },
+                    onPreview: _isVisualMedia(group.files[i].path)
+                        ? () => _openItemPreview(group.files, group.files[i])
+                        : null,
+                    onOpenWith: () => triggerOpenFileWith(
+                      context: context,
+                      cleaner: widget.cleaner,
+                      path: group.files[i].path,
+                    ),
+                    onDetails: () =>
+                        _openItemDetails(group.files[i], 'Duplicate'),
+                    onDelete: () => confirmAndDeleteSingleCleanableItem(
+                      context: context,
+                      controller: widget.controller,
+                      cleaner: widget.cleaner,
+                      item: group.files[i],
+                    ),
                   ),
                 ],
               ],
@@ -1306,10 +1607,28 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                       item: items[i],
                       selected: widget.cleaner.isSelected(items[i].path),
                       isDark: isDark,
+                      cleaner: widget.cleaner,
+                      controller: widget.controller,
+                      reduceTransparency: widget.controller.reduceTransparency,
                       onTap: () {
                         HapticFeedback.selectionClick();
                         widget.cleaner.toggleItemSelection(items[i].path);
                       },
+                      onPreview: _isVisualMedia(items[i].path)
+                          ? () => _openItemPreview(items, items[i])
+                          : null,
+                      onOpenWith: () => triggerOpenFileWith(
+                        context: context,
+                        cleaner: widget.cleaner,
+                        path: items[i].path,
+                      ),
+                      onDetails: () => _openItemDetails(items[i], bucketName),
+                      onDelete: () => confirmAndDeleteSingleCleanableItem(
+                        context: context,
+                        controller: widget.controller,
+                        cleaner: widget.cleaner,
+                        item: items[i],
+                      ),
                     ),
                   ],
                 ],
@@ -1321,10 +1640,123 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
     }
 
     final filtered = _applySearchAndSort(allKindItems);
+    if (widget.kind == _CleanReviewKind.largeFiles && _gridMode) {
+      final mediaItems =
+          filtered.where((e) => _isVisualMedia(e.path)).toList(growable: false);
+      final otherItems =
+          filtered.where((e) => !_isVisualMedia(e.path)).toList(growable: false);
+      return CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          if (mediaItems.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: _ScreenshotSectionHeader(
+                title: 'Photos & Videos',
+                count: mediaItems.length,
+                totalBytes: mediaItems.fold<int>(0, (s, e) => s + e.sizeBytes),
+                allSelected: mediaItems.every(
+                  (e) => widget.cleaner.isSelected(e.path),
+                ),
+                isDark: isDark,
+                onToggleSection: () {
+                  HapticFeedback.selectionClick();
+                  if (mediaItems.every(
+                    (e) => widget.cleaner.isSelected(e.path),
+                  )) {
+                    widget.cleaner.deselectAll(mediaItems);
+                  } else {
+                    widget.cleaner.selectAll(mediaItems);
+                  }
+                },
+              ),
+            ),
+            _UnifiedMediaGridSliver(
+              items: mediaItems,
+              cleaner: widget.cleaner,
+              isDark: isDark,
+              isSelected: (path) => widget.cleaner.isSelected(path),
+              onToggleSelect: (item) =>
+                  widget.cleaner.toggleItemSelection(item.path),
+              onOpenPreview: (idx) => showUnifiedMediaPreviewLightbox(
+                context: context,
+                controller: widget.controller,
+                cleaner: widget.cleaner,
+                items: mediaItems,
+                initialIndex: idx,
+              ),
+            ),
+          ],
+          if (otherItems.isNotEmpty) ...[
+            SliverPadding(
+              padding: EdgeInsets.only(top: mediaItems.isNotEmpty ? 14 : 0),
+              sliver: SliverToBoxAdapter(
+                child: _ScreenshotSectionHeader(
+                  title: 'Other Large Files',
+                  count: otherItems.length,
+                  totalBytes:
+                      otherItems.fold<int>(0, (s, e) => s + e.sizeBytes),
+                  allSelected: otherItems.every(
+                    (e) => widget.cleaner.isSelected(e.path),
+                  ),
+                  isDark: isDark,
+                  onToggleSection: () {
+                    HapticFeedback.selectionClick();
+                    if (otherItems.every(
+                      (e) => widget.cleaner.isSelected(e.path),
+                    )) {
+                      widget.cleaner.deselectAll(otherItems);
+                    } else {
+                      widget.cleaner.selectAll(otherItems);
+                    }
+                  },
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: GlassGroupedSection(
+                surfaceStyle: GlassSurfaceStyle.solid,
+                color: c.cardSurface,
+                margin: EdgeInsets.zero,
+                children: [
+                  for (final item in otherItems)
+                    _CleanSelectableFileRow(
+                      item: item,
+                      selected: widget.cleaner.isSelected(item.path),
+                      isDark: isDark,
+                      cleaner: widget.cleaner,
+                      controller: widget.controller,
+                      reduceTransparency: widget.controller.reduceTransparency,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.cleaner.toggleItemSelection(item.path);
+                      },
+                      onOpenWith: () => triggerOpenFileWith(
+                        context: context,
+                        cleaner: widget.cleaner,
+                        path: item.path,
+                      ),
+                      onDetails: () => _openItemDetails(item, _title),
+                      onDelete: () => confirmAndDeleteSingleCleanableItem(
+                        context: context,
+                        controller: widget.controller,
+                        cleaner: widget.cleaner,
+                        item: item,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
     return ListView.builder(
       physics: const BouncingScrollPhysics(),
       shrinkWrap: true,
-      itemExtent: 64,
+      itemExtent: 68,
       itemCount: filtered.length,
       itemBuilder: (_, idx) {
         final item = filtered[idx];
@@ -1337,10 +1769,34 @@ class _CleanCategoryReviewSheetState extends State<_CleanCategoryReviewSheet> {
                   item: item,
                   selected: widget.cleaner.isSelected(item.path),
                   isDark: isDark,
+                  cleaner: widget.cleaner,
+                  controller: widget.controller,
+                  reduceTransparency: widget.controller.reduceTransparency,
                   onTap: () {
                     HapticFeedback.selectionClick();
                     widget.cleaner.toggleItemSelection(item.path);
                   },
+                  onPreview: _isVisualMedia(item.path)
+                      ? () => _openItemPreview(filtered, item)
+                      : null,
+                  onOpenWith: item.isDirectory
+                      ? null
+                      : () => triggerOpenFileWith(
+                            context: context,
+                            cleaner: widget.cleaner,
+                            path: item.path,
+                          ),
+                  onDetails: item.isDirectory
+                      ? null
+                      : () => _openItemDetails(item, _title),
+                  onDelete: item.isDirectory
+                      ? null
+                      : () => confirmAndDeleteSingleCleanableItem(
+                            context: context,
+                            controller: widget.controller,
+                            cleaner: widget.cleaner,
+                            item: item,
+                          ),
                 ),
               ),
             ],
@@ -1389,6 +1845,13 @@ class _CleanSelectableFileRow extends StatelessWidget {
     required this.selected,
     required this.isDark,
     required this.onTap,
+    this.cleaner,
+    this.controller,
+    this.reduceTransparency = false,
+    this.onPreview,
+    this.onOpenWith,
+    this.onDetails,
+    this.onDelete,
     this.tagLabel,
     this.tagBg,
     this.tagFg,
@@ -1398,14 +1861,25 @@ class _CleanSelectableFileRow extends StatelessWidget {
   final bool selected;
   final bool isDark;
   final VoidCallback onTap;
+  final CleanerController? cleaner;
+  final MobileController? controller;
+  final bool reduceTransparency;
+  final VoidCallback? onPreview;
+  final VoidCallback? onOpenWith;
+  final VoidCallback? onDetails;
+  final VoidCallback? onDelete;
   final String? tagLabel;
   final Color? tagBg;
   final Color? tagFg;
 
   @override
   Widget build(BuildContext context) {
-    final c = _IosColors(isDark);
+    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
     final parentLabel = p.basename(p.dirname(item.path));
+    final showMediaThumb = !item.isDirectory &&
+        cleaner != null &&
+        (AppMediaScanner.isImagePath(item.path) ||
+            AppMediaScanner.isVideoPath(item.path));
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1413,13 +1887,23 @@ class _CleanSelectableFileRow extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
             children: [
               _CleanCircleCheck(selected: selected, isDark: isDark),
-              const SizedBox(width: 12),
+              if (showMediaThumb) ...[
+                const SizedBox(width: 10),
+                _InlineMediaThumbTile(
+                  path: item.path,
+                  cleaner: cleaner!,
+                  isDark: isDark,
+                  onTap: onPreview ?? onTap,
+                ),
+              ],
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
@@ -1467,6 +1951,18 @@ class _CleanSelectableFileRow extends StatelessWidget {
                     fontSize: 11.5,
                     color: c.secondaryText,
                   ),
+                ),
+              ],
+              if (onOpenWith != null &&
+                  onDetails != null &&
+                  onDelete != null) ...[
+                const SizedBox(width: 6),
+                _MediaSideMenuButton(
+                  isDark: isDark,
+                  reduceTransparency: reduceTransparency,
+                  onOpenWith: onOpenWith!,
+                  onDetails: onDetails!,
+                  onDelete: onDelete!,
                 ),
               ],
             ],

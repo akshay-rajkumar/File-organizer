@@ -23,7 +23,9 @@ class CleanerGuard {
     'documents',
     'pictures',
     'movies',
+    'videos',
     'music',
+    'desktop',
     'alarms',
     'notifications',
     'ringtones',
@@ -37,27 +39,49 @@ class CleanerGuard {
     'Documents',
     'Pictures',
     'Movies',
+    'Videos',
     'Music',
+    'Desktop',
     'DCIM',
   };
 
   static const List<String> _systemRootPrefixes = [
+    '/bin',
+    '/boot',
+    '/dev',
+    '/etc',
+    '/lib',
+    '/lib64',
+    '/opt',
+    '/proc',
+    '/root',
+    '/run',
+    '/sbin',
+    '/srv',
+    '/sys',
+    '/usr',
+    '/var',
     '/system',
     '/vendor',
     '/product',
     '/data',
-    '/proc',
-    '/sys',
-    '/dev',
     '/oem',
     '/apex',
-    '/sbin',
-    '/etc',
   ];
 
-  /// Returns `true` when [rawPath] points to a protected Android scoped
-  /// directory (`/Android/data`, `/Android/obb`, `/Android/sandbox`), OS
-  /// system partition, traversal sequence, or `.nomedia` sentinel file.
+  static const Set<String> _sensitiveDotDirectories = {
+    '.ssh',
+    '.gnupg',
+    '.pki',
+    '.config',
+    '.git',
+  };
+
+  /// Returns `true` when [rawPath] points to a protected OS system directory,
+  /// Android scoped directory (`/Android/data`, `/Android/obb`, `/Android/sandbox`),
+  /// sensitive user credential/config folder (`~/.ssh`, `~/.gnupg`, `~/.pki`,
+  /// `~/.config`, `~/.local/share/keyrings`, `~/.local/share/ordo`, `.git/`),
+  /// path traversal sequence, or `.nomedia` sentinel file.
   static bool isProtectedPath(String rawPath) {
     final trimmed = rawPath.trim();
     if (trimmed.isEmpty || trimmed.contains('\x00')) return true;
@@ -67,12 +91,21 @@ class CleanerGuard {
     if (parts.contains('..')) return true;
 
     final norm = p.posix.normalize(forward);
+    if (norm == '/') return true;
     if (p.posix.basename(norm) == '.nomedia') return true;
+
+    for (final segment in parts) {
+      if (_sensitiveDotDirectories.contains(segment)) {
+        return true;
+      }
+    }
 
     for (final protectedRel in const [
       '/Android/data',
       '/Android/obb',
       '/Android/sandbox',
+      '/.local/share/keyrings',
+      '/.local/share/ordo',
     ]) {
       if (norm.contains('$protectedRel/') || norm.endsWith(protectedRel)) {
         return true;
@@ -105,7 +138,14 @@ class CleanerGuard {
       final normRoot = p.posix.normalize(rootPath.replaceAll('\\', '/'));
       return p.posix.dirname(normDir) == normRoot;
     }
-    return p.posix.dirname(normDir) == '/storage/emulated/0';
+    final parentDir = p.posix.dirname(normDir);
+    if (parentDir == '/storage/emulated/0') return true;
+    final home = Platform.environment['HOME']?.trim();
+    if (home != null && home.isNotEmpty) {
+      final normHome = p.posix.normalize(home.replaceAll('\\', '/'));
+      if (parentDir == normHome) return true;
+    }
+    return false;
   }
 
   /// Resolves standard user-visible folders (`Download`, `Documents`,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:ordo_android/ordo_android.dart';
@@ -189,6 +190,20 @@ void main() {
             };
           case 'openSystemStorageSettings':
             return true;
+          case 'openFileWith':
+            final path = (call.arguments as Map)['path'] as String;
+            if (path.endsWith('.missing')) {
+              throw PlatformException(
+                code: 'NO_APP_FOUND',
+                message: 'No app installed to open this file',
+              );
+            }
+            return true;
+          case 'getVideoThumbnail':
+            return {
+              'thumbPath': '/tmp/ordo_thumb_123.jpg',
+              'durationMs': 84000,
+            };
           default:
             return null;
         }
@@ -219,6 +234,21 @@ void main() {
       expect(stats.availableBytes, 42000000000);
       expect(stats.usedBytes, 86000000000);
       expect(await bridge.openSystemStorageSettings(), isTrue);
+
+      final openedOk = await bridge.openFileWith('/storage/emulated/0/Download/clip.mp4');
+      expect(openedOk.opened, isTrue);
+
+      final openedMissing = await bridge.openFileWith('/storage/emulated/0/Download/weird.missing');
+      expect(openedMissing.opened, isFalse);
+      expect(openedMissing.errorMessage, 'No app installed to open this file');
+
+      final thumb1 = await bridge.getVideoThumbnail('/storage/emulated/0/Download/clip.mp4');
+      final thumb2 = await bridge.getVideoThumbnail('/storage/emulated/0/Download/clip.mp4');
+      expect(thumb1?.thumbPath, '/tmp/ordo_thumb_123.jpg');
+      expect(thumb1?.durationMs, 84000);
+      expect(thumb2?.thumbPath, '/tmp/ordo_thumb_123.jpg');
+
+      // Second getVideoThumbnail hit memory cache, so MethodChannel was called only once.
       expect(calls, [
         'hasAllFilesAccess',
         'requestAllFilesAccess',
@@ -227,6 +257,9 @@ void main() {
         'notifyFilesDeleted',
         'getStorageStats',
         'openSystemStorageSettings',
+        'openFileWith',
+        'openFileWith',
+        'getVideoThumbnail',
       ]);
     });
   });

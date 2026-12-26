@@ -82,6 +82,7 @@ void _showFileDetailsSheet({
   required MobileController controller,
   required MoveOperation operation,
   required String targetDirectory,
+  VoidCallback? onDeleted,
 }) {
   final isDark = controller.isDarkMode;
   final reduceTransparency = controller.reduceTransparency;
@@ -101,6 +102,7 @@ void _showFileDetailsSheet({
           controller: controller,
           operation: operation,
           targetDirectory: targetDirectory,
+          onDeleted: onDeleted,
           onCloseSheet: () {
             if (sheetCtx.mounted) {
               Navigator.of(sheetCtx).pop();
@@ -118,12 +120,14 @@ class _FileDetailsSheetBody extends StatefulWidget {
     required this.operation,
     required this.targetDirectory,
     required this.onCloseSheet,
+    this.onDeleted,
   });
 
   final MobileController controller;
   final MoveOperation operation;
   final String targetDirectory;
   final VoidCallback onCloseSheet;
+  final VoidCallback? onDeleted;
 
   @override
   State<_FileDetailsSheetBody> createState() => _FileDetailsSheetBodyState();
@@ -480,6 +484,7 @@ class _FileDetailsSheetBodyState extends State<_FileDetailsSheetBody> {
                         knownSizeBytes: sizeBytes,
                       );
                       if (deleted) {
+                        widget.onDeleted?.call();
                         widget.onCloseSheet();
                       }
                     },

@@ -119,6 +119,38 @@ class OrdoAndroidPlugin :
                     }
                 }
             }
+            "openFileWith" -> {
+                val path = call.argument<String>("path")?.trim()
+                val mimeType = call.argument<String>("mimeType")
+                if (path.isNullOrEmpty()) {
+                    result.error("INVALID_ARGS", "Path cannot be empty.", null)
+                    return
+                }
+                ioScope.launch {
+                    when (val outcome = storageOps.openFileWith(path, mimeType)) {
+                        OpenFileOutcome.Opened -> withContext(Dispatchers.Main) {
+                            result.success(true)
+                        }
+                        is OpenFileOutcome.Error -> withContext(Dispatchers.Main) {
+                            result.error(outcome.code, outcome.message, null)
+                        }
+                    }
+                }
+            }
+            "getVideoThumbnail" -> {
+                val path = call.argument<String>("path")?.trim()
+                val maxSize = call.argument<Int>("maxSize") ?: 320
+                if (path.isNullOrEmpty()) {
+                    result.success(null)
+                    return
+                }
+                ioScope.launch {
+                    val thumb = storageOps.getVideoThumbnail(path, maxSize)
+                    withContext(Dispatchers.Main) {
+                        result.success(thumb)
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }

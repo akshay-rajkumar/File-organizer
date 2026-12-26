@@ -406,18 +406,30 @@ void main() {
     expect(find.text('Scan Storage'), findsOneWidget);
     expect(find.text('Junk, Temp & Empty Folders'), findsOneWidget);
     expect(find.text('Duplicate Files (SHA-256)'), findsOneWidget);
-    expect(find.text('WhatsApp Media'), findsOneWidget);
-    expect(find.text('Review App Caches'), findsOneWidget);
+    expect(find.text('WhatsApp & App Media'), findsOneWidget);
 
-    // Trigger system app cache shortcut
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+    // Trigger system app cache shortcut (scroll into view below new v1.1 rows)
+    await tester.drag(
+      find.descendant(
+        of: find.byKey(const ValueKey('tab_clean')),
+        matching: find.byType(Scrollable),
+      ),
+      const Offset(0, -450),
+    );
     await tester.pumpAndSettle();
+    expect(find.text('Review App Caches'), findsOneWidget);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(openedStorageSettings, isTrue);
 
     // Scroll back up & run Isolate storage scan
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
+    await tester.drag(
+      find.descendant(
+        of: find.byKey(const ValueKey('tab_clean')),
+        matching: find.byType(Scrollable),
+      ),
+      const Offset(0, 450),
+    );
     await tester.pumpAndSettle();
     await tester.runAsync(() => controller.cleaner.startScan());
     await tester.pumpAndSettle();
@@ -627,5 +639,520 @@ void main() {
     expect(find.text('Delete File'), findsNothing);
     expect(samplePdf.existsSync() && otherZip.existsSync(), isFalse);
     expect(deletedMediaPaths, isNotEmpty);
+  });
+
+  testWidgets(
+      'Ordo Android v1.1: Smart Screenshots, Redundant Archives, and Visual Folder Space Analyzer',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory supportDir;
+    late MobileController controller;
+    late File oldScreenshot;
+    late File newScreenshot;
+    late File exactArchive;
+    late File partialArchive;
+    late File extractedDoc;
+    late File heavyRecentVideo;
+    final deletedMediaPaths = <String>[];
+
+    // Valid 1x1 transparent PNG bytes so Image.file decodes cleanly with cacheWidth: 320.
+    const tinyPngBytes = <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+      0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_sandbox/v1_1_ui_$suffix');
+      supportDir = Directory('/tmp/ordo_sandbox/v1_1_sup_$suffix');
+      await Directory(p.join(rootSandbox.path, 'Pictures', 'Screenshots'))
+          .create(recursive: true);
+      await Directory(p.join(rootSandbox.path, 'Download'))
+          .create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      final now = DateTime.now().toUtc();
+      oldScreenshot = File(
+        p.join(rootSandbox.path, 'Pictures', 'Screenshots', 'old_shot.png'),
+      );
+      await oldScreenshot.writeAsBytes(tinyPngBytes);
+      await oldScreenshot.setLastModified(now.subtract(const Duration(days: 45)));
+
+      newScreenshot = File(
+        p.join(rootSandbox.path, 'Pictures', 'Screenshots', 'fresh_shot.png'),
+      );
+      await newScreenshot.writeAsBytes(tinyPngBytes);
+      await newScreenshot.setLastModified(now.subtract(const Duration(days: 2)));
+
+      exactArchive = File(p.join(rootSandbox.path, 'Download', 'toolkit.zip'));
+      await exactArchive.writeAsBytes(List<int>.filled(1000, 5));
+      await exactArchive.setLastModified(now.subtract(const Duration(days: 10)));
+
+      extractedDoc = File(
+        p.join(rootSandbox.path, 'Download', 'toolkit', 'manual.txt'),
+      );
+      extractedDoc.parent.createSync(recursive: true);
+      await extractedDoc.writeAsBytes(List<int>.filled(1200, 6));
+      await extractedDoc.setLastModified(now.subtract(const Duration(days: 10)));
+
+      partialArchive = File(p.join(rootSandbox.path, 'Download', 'partial.zip'));
+      await partialArchive.writeAsBytes(List<int>.filled(2000, 7));
+      await partialArchive.setLastModified(now.subtract(const Duration(days: 10)));
+      final partialOut = File(
+        p.join(rootSandbox.path, 'Download', 'partial', 'small.txt'),
+      );
+      partialOut.parent.createSync(recursive: true);
+      await partialOut.writeAsBytes(List<int>.filled(200, 8));
+      await partialOut.setLastModified(now.subtract(const Duration(days: 10)));
+
+      heavyRecentVideo = File(
+        p.join(rootSandbox.path, 'Download', 'week_clip.mp4'),
+      );
+      await heavyRecentVideo.writeAsBytes(
+        List<int>.filled(5 * 1024 * 1024 + 1024, 9),
+      );
+      await heavyRecentVideo.setLastModified(
+        now.subtract(const Duration(days: 1)),
+      );
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'downloads',
+                'name': 'Downloads',
+                'path': p.join(rootSandbox.path, 'Download'),
+                'exists': true,
+              },
+              {
+                'id': 'root',
+                'name': 'Internal Storage',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          case 'getStorageStats':
+            return {
+              'totalBytes': 128 * 1024 * 1024 * 1024,
+              'availableBytes': 70 * 1024 * 1024 * 1024,
+              'usedBytes': 58 * 1024 * 1024 * 1024,
+            };
+          case 'scanMediaFiles':
+          case 'notifyFilesDeleted':
+            final paths = (call.arguments['paths'] as List).cast<String>();
+            deletedMediaPaths.addAll(paths);
+            return paths.length;
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Switch to Clean tab & trigger scan
+    await tester.tap(find.text('Clean').first);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => controller.cleaner.startScan());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Explore Folder Space'), findsOneWidget);
+    expect(find.text('Smart Screenshots'), findsOneWidget);
+    expect(find.text('1 older than 30d'), findsOneWidget);
+
+    final cleanScrollable = find.descendant(
+      of: find.byKey(const ValueKey('tab_clean')),
+      matching: find.byType(Scrollable),
+    );
+
+    // 1. Smart Screenshots -> Select > 30 Days -> Delete via HUD
+    await tester.scrollUntilVisible(
+      find.text('Smart Screenshots'),
+      200,
+      scrollable: cleanScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Smart Screenshots'));
+    await tester.pumpAndSettle();
+
+    final imgs = tester.widgetList<Image>(find.byType(Image)).toList();
+    expect(imgs, hasLength(2));
+    for (final img in imgs) {
+      expect((img.image as ResizeImage).width, 320);
+    }
+
+    await tester.tap(find.text('Select > 30 Days'));
+    await tester.pumpAndSettle();
+    expect(controller.cleaner.isSelected(oldScreenshot.path), isTrue);
+    expect(controller.cleaner.isSelected(newScreenshot.path), isFalse);
+
+    await tester.tap(find.textContaining('Delete Selected'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(oldScreenshot.existsSync(), isFalse);
+    expect(newScreenshot.existsSync(), isTrue);
+
+    // Close Screenshots sheet
+    await tester.tap(find.byIcon(CupertinoIcons.xmark).first);
+    await tester.pumpAndSettle();
+
+    // 2. Redundant Archives -> Select Exact Matches -> Delete exact archive safely
+    await tester.scrollUntilVisible(
+      find.text('Redundant Archives'),
+      200,
+      scrollable: cleanScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Redundant Archives'));
+    await tester.pumpAndSettle();
+    expect(find.text('Partial match · verify folder'), findsOneWidget);
+
+    await tester.tap(find.text('Select Exact Matches'));
+    await tester.pumpAndSettle();
+    expect(controller.cleaner.isSelected(exactArchive.path), isTrue);
+    expect(controller.cleaner.isSelected(partialArchive.path), isFalse);
+
+    await tester.tap(find.textContaining('Delete Selected Archives'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('extracted folders will remain untouched'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    expect(exactArchive.existsSync(), isFalse);
+    expect(extractedDoc.existsSync(), isTrue); // Extracted folder untouched!
+
+    await tester.tap(find.byIcon(CupertinoIcons.xmark).first);
+    await tester.pumpAndSettle();
+
+    // 3. Visual Folder Space Analyzer -> Breadcrumb drilldown -> Recent (7d) -> Light Mode + Reduce Transparency
+    await tester.drag(cleanScrollable, const Offset(0, 600));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore Folder Space'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    for (var i = 0;
+        i < 40 && controller.cleaner.folderSpaceResult == null;
+        i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('Folder Space'), findsOneWidget);
+    expect(find.text('Download'), findsWidgets);
+
+    // Switch to Recent (7d) view & verify heavyRecentVideo
+    await tester.tap(find.text('Recent (7d)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Added in Last 7 Days'), findsOneWidget);
+    expect(find.text('week_clip.mp4'), findsOneWidget);
+
+    // Toggle Light Mode + Reduce Transparency to confirm contrast parity without errors
+    controller.setDarkMode(false);
+    controller.setReduceTransparency(true);
+    await tester.pumpAndSettle();
+    expect(controller.isDarkMode, isFalse);
+    expect(controller.reduceTransparency, isTrue);
+
+    expect(deletedMediaPaths, contains(oldScreenshot.path));
+    expect(deletedMediaPaths, contains(exactArchive.path));
+  });
+
+  testWidgets(
+      'Unified Smart Media Grid: multi-app media, Large Files grid toggle, side ... Open With/Delete & Lightbox',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late Directory rootSandbox;
+    late Directory supportDir;
+    late MobileController controller;
+    late File waImg;
+    late File waVid;
+    late File waDoc;
+    late File tgImg;
+    late File largeImg;
+    late File thumbPng;
+    final openedPaths = <String>[];
+    final deletedMediaPaths = <String>[];
+
+    const tinyPngBytes = <int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+      0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    await tester.runAsync(() async {
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      rootSandbox = Directory('/tmp/ordo_sandbox/unified_media_$suffix');
+      supportDir = Directory('/tmp/ordo_sandbox/unified_sup_$suffix');
+      await Directory(
+        p.join(rootSandbox.path, 'WhatsApp', 'Media', 'WhatsApp Images'),
+      ).create(recursive: true);
+      await Directory(
+        p.join(rootSandbox.path, 'WhatsApp', 'Media', 'WhatsApp Video'),
+      ).create(recursive: true);
+      await Directory(
+        p.join(rootSandbox.path, 'WhatsApp', 'Media', 'WhatsApp Documents'),
+      ).create(recursive: true);
+      await Directory(
+        p.join(rootSandbox.path, 'Pictures', 'Telegram'),
+      ).create(recursive: true);
+      await Directory(
+        p.join(rootSandbox.path, 'Download'),
+      ).create(recursive: true);
+      await supportDir.create(recursive: true);
+
+      thumbPng = File(p.join(supportDir.path, 'mock_vthumb.png'));
+      await thumbPng.writeAsBytes(tinyPngBytes);
+
+      final oldTime = DateTime.now().toUtc().subtract(const Duration(days: 5));
+      waImg = File(
+        p.join(
+          rootSandbox.path,
+          'WhatsApp',
+          'Media',
+          'WhatsApp Images',
+          'wa_photo.png',
+        ),
+      );
+      await waImg.writeAsBytes(tinyPngBytes);
+      await waImg.setLastModified(oldTime);
+
+      waVid = File(
+        p.join(
+          rootSandbox.path,
+          'WhatsApp',
+          'Media',
+          'WhatsApp Video',
+          'wa_clip.mp4',
+        ),
+      );
+      await waVid.writeAsBytes(List<int>.filled(4096, 11));
+      await waVid.setLastModified(oldTime);
+
+      waDoc = File(
+        p.join(
+          rootSandbox.path,
+          'WhatsApp',
+          'Media',
+          'WhatsApp Documents',
+          'invoice_march.pdf',
+        ),
+      );
+      await waDoc.writeAsBytes(List<int>.filled(2048, 12));
+      await waDoc.setLastModified(oldTime);
+
+      tgImg = File(
+        p.join(rootSandbox.path, 'Pictures', 'Telegram', 'tg_meme.png'),
+      );
+      await tgImg.writeAsBytes(tinyPngBytes);
+      await tgImg.setLastModified(oldTime);
+
+      // Large image >= 25 MB (smallest threshold option) so Large Files has a visual media item
+      final largeBytes = List<int>.filled(25 * 1024 * 1024 + 512, 0)
+        ..setAll(0, tinyPngBytes);
+      largeImg = File(p.join(rootSandbox.path, 'Download', 'huge_poster.png'));
+      await largeImg.writeAsBytes(largeBytes);
+      await largeImg.setLastModified(oldTime);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel,
+              (call) async {
+        switch (call.method) {
+          case 'hasAllFilesAccess':
+            return true;
+          case 'getStandardDirectories':
+            return [
+              {
+                'id': 'downloads',
+                'name': 'Downloads',
+                'path': p.join(rootSandbox.path, 'Download'),
+                'exists': true,
+              },
+              {
+                'id': 'root',
+                'name': 'Internal Storage',
+                'path': rootSandbox.path,
+                'exists': true,
+              },
+            ];
+          case 'getStorageStats':
+            return {
+              'totalBytes': 128 * 1024 * 1024 * 1024,
+              'availableBytes': 70 * 1024 * 1024 * 1024,
+              'usedBytes': 58 * 1024 * 1024 * 1024,
+            };
+          case 'openFileWith':
+            final args = Map<String, dynamic>.from(call.arguments as Map);
+            openedPaths.add(args['path'] as String);
+            return true;
+          case 'getVideoThumbnail':
+            return {
+              'thumbPath': thumbPng.path,
+              'durationMs': 14000,
+            };
+          case 'scanMediaFiles':
+          case 'notifyFilesDeleted':
+            final paths = (call.arguments['paths'] as List).cast<String>();
+            deletedMediaPaths.addAll(paths);
+            return paths.length;
+          default:
+            return null;
+        }
+      });
+
+      controller = MobileController(
+        storagePaths: AndroidStoragePaths(rootDir: supportDir.path),
+        secretStore: InMemorySecretStore(),
+      );
+      await controller.initialize();
+    });
+
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AndroidStorageBridge.defaultChannel, null);
+      await tester.runAsync(() async {
+        if (await rootSandbox.exists()) await rootSandbox.delete(recursive: true);
+        if (await supportDir.exists()) await supportDir.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(OrdoMobileApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clean').first);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => controller.cleaner.startScan());
+    await tester.pumpAndSettle();
+
+    // 1. Open WhatsApp & App Media -> verify multi-app selector pills + video duration badge + docs Open With
+    await tester.tap(find.text('WhatsApp & App Media'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('WhatsApp (3)'), findsOneWidget);
+    expect(find.text('Telegram (1)'), findsOneWidget);
+
+    // Switch to Documents bucket & invoke side ... menu -> Open With
+    await tester.ensureVisible(find.text('Documents (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Documents (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('invoice_march.pdf'), findsOneWidget);
+
+    await tester.tap(find.byIcon(CupertinoIcons.ellipsis).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Open With'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    await tester.tap(find.text('Open With'));
+    await tester.pumpAndSettle();
+    expect(openedPaths, contains(waDoc.path));
+
+    // Close App Media sheet
+    await tester.tap(find.byIcon(CupertinoIcons.xmark).first);
+    await tester.pumpAndSettle();
+
+    // 2. Open Large Files -> switch threshold to 25 MB -> toggle Grid view -> Lightbox Open With + Delete
+    await tester.tap(find.text('Large Files'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('25 MB'));
+    await tester.pumpAndSettle();
+    expect(find.text('huge_poster.png'), findsOneWidget);
+
+    await tester.tap(find.byIcon(CupertinoIcons.square_grid_2x2_fill));
+    await tester.pumpAndSettle();
+    expect(find.byType(SliverGrid), findsOneWidget);
+
+    // Tap visual thumbnail in grid -> opens UnifiedMediaPreviewLightbox
+    await tester.tap(find.byType(Image).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Open With'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    await tester.tap(find.text('Open With'));
+    await tester.pumpAndSettle();
+    expect(openedPaths, contains(largeImg.path));
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete File?'), findsOneWidget);
+    await tester.tap(find.text('Delete').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    for (var i = 0; i < 40 && controller.cleaner.isDeleting; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    expect(largeImg.existsSync(), isFalse);
+    expect(deletedMediaPaths, contains(largeImg.path));
   });
 }

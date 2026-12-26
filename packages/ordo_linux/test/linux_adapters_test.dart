@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:ordo_core/ordo_core.dart';
 import 'package:ordo_linux/ordo_linux.dart';
 
 void main() {
@@ -128,6 +129,108 @@ void main() {
       );
       await missingNotifier.notify('Ordo', 'Moved 3 files');
       expect(missingCalls, ['which']);
+    });
+  });
+
+  group('LinuxStorageTools & LinuxCleanerScanner', () {
+    test('parses df -B1 storage stats and rejects invalid output safely', () async {
+      final tools = LinuxStorageTools(
+        processRunner: (exec, args) async {
+          expect(exec, 'df');
+          expect(args.take(2), ['-B1', '--output=size,used,avail']);
+          return ProcessResult(
+            0,
+            0,
+            '     1B-blocks         Used       Avail\n  100000000000  42000000000 58000000000\n',
+            '',
+          );
+        },
+      );
+      final stats = await tools.getStorageStats('/tmp');
+      expect(stats, isNotNull);
+      expect(stats!.totalBytes, 100000000000);
+      expect(stats.usedBytes, 42000000000);
+      expect(stats.availableBytes, 58000000000);
+
+      expect(LinuxStorageTools.parseDfOutput('invalid'), isNull);
+    });
+
+    test('revealInFileManager invokes detached xdg-open on parent directory', () async {
+      final dir = Directory('/tmp/ordo_sandbox/reveal_${DateTime.now().microsecondsSinceEpoch}');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/sample.pdf');
+      await file.writeAsString('hi');
+      addTearDown(() => dir.delete(recursive: true));
+
+      String? launchedExec;
+      List<String>? launchedArgs;
+      final tools = LinuxStorageTools(
+        detachedStarter: (exec, args, {mode = ProcessStartMode.detached}) async {
+          launchedExec = exec;
+          launchedArgs = args;
+          return Process.start('true', const []);
+        },
+      );
+
+      final ok = await tools.revealInFileManager(file.path);
+      expect(ok, isTrue);
+      expect(launchedExec, 'xdg-open');
+      expect(launchedArgs, [dir.path]);
+    });
+
+    test('LinuxCleanerScanner scans isolated home safely with Keep-Oldest duplicates', () async {
+      final home = Directory('/tmp/ordo_sandbox/linux_scan_${DateTime.now().microsecondsSinceEpoch}');
+      await home.create(recursive: true);
+      addTearDown(() => home.delete(recursive: true));
+
+      final downloads = Directory('${home.path}/Downloads')..createSync(recursive: true);
+      final docs = Directory('${home.path}/Documents')..createSync(recursive: true);
+      Directory('${home.path}/Downloads/SubEmpty').createSync(recursive: true);
+      Directory('${home.path}/Desktop').createSync(recursive: true);
+
+      final oldTime = DateTime.utc(2026, 12, 10, 12);
+      final olderCopy = File('${downloads.path}/manual.pdf')
+        ..writeAsBytesSync(List<int>.filled(4096, 3))
+        ..setLastModifiedSync(oldTime);
+      final newerCopy = File('${docs.path}/manual_copy.pdf')
+        ..writeAsBytesSync(List<int>.filled(4096, 3))
+        ..setLastModifiedSync(oldTime.add(const Duration(hours: 2)));
+      File('${downloads.path}/package.deb')
+        ..writeAsBytesSync(List<int>.filled(512, 9))
+        ..setLastModifiedSync(oldTime);
+      File('${downloads.path}/old_log.tmp')
+        ..writeAsBytesSync(List<int>.filled(256, 1))
+        ..setLastModifiedSync(oldTime);
+      File('${docs.path}/big_archive.iso')
+        ..writeAsBytesSync(List<int>.filled(2 * 1024 * 1024, 2))
+        ..setLastModifiedSync(oldTime);
+      final recentFile = File('${downloads.path}/active.tmp')
+        ..writeAsBytesSync(List<int>.filled(256, 4));
+      expect(recentFile.existsSync(), isTrue);
+
+      final sshDir = Directory('${home.path}/.ssh')..createSync();
+      File('${sshDir.path}/id_ed25519')
+        ..writeAsStringSync('secret')
+        ..setLastModifiedSync(oldTime);
+
+      final trashDir = Directory('${home.path}/.local/share/Trash/files')..createSync(recursive: true);
+      File('${trashDir.path}/deleted.txt')
+        ..writeAsStringSync('old trash')
+        ..setLastModifiedSync(oldTime);
+
+      final result = await LinuxCleanerScanner().scan(
+        homeDir: home.path,
+        largeFileThresholdBytes: 1024 * 1024,
+      );
+
+      expect(result.junkItems.map((e) => e.name), ['old_log.tmp']);
+      expect(result.installerItems.map((e) => e.name), ['package.deb']);
+      expect(result.emptyFolders.map((e) => e.name), ['SubEmpty']); // Desktop preserved
+      expect(result.duplicateGroups, hasLength(1));
+      expect(result.duplicateGroups.single.files.first.path, olderCopy.path);
+      expect(result.duplicateGroups.single.files.last.path, newerCopy.path);
+      expect(result.largeFiles.map((e) => e.name), ['big_archive.iso']);
+      expect(result.cacheBuckets[LinuxCacheAndTrashScanner.bucketTrash]?.single.name, 'deleted.txt');
     });
   });
 }

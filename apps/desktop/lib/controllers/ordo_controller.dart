@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -10,6 +12,17 @@ import 'package:ordo_core/ordo_core.dart';
 import 'package:ordo_linux/ordo_linux.dart';
 
 import '../services/flutter_secret_store.dart';
+import 'desktop_cleaner_controller.dart';
+
+class DesktopDirectorySummary {
+  const DesktopDirectorySummary({
+    required this.fileCount,
+    required this.totalBytes,
+  });
+
+  final int fileCount;
+  final int totalBytes;
+}
 
 class OrdoController extends ChangeNotifier {
   OrdoController({
@@ -22,12 +35,15 @@ class OrdoController extends ChangeNotifier {
     AiClassifier? aiClassifier,
     SecretStorePort? secretStore,
     http.Client? httpClient,
+    LinuxStorageTools? storageTools,
+    DesktopCleanerController? cleanerController,
     this.autoCheckOllama = true,
   })  : _fs = fs ?? LinuxFileSystemAdapter(),
         _notifier = notifier ?? LinuxNotifier(),
         _xdg = xdgPaths ?? XdgPaths(),
         _secretStore = secretStore ?? FlutterSecretStore(),
-        _httpClient = httpClient ?? http.Client() {
+        _httpClient = httpClient ?? http.Client(),
+        _storageTools = storageTools ?? LinuxStorageTools() {
     _historyStore = historyStore ??
         HistoryStore(
           dataDirectory: _xdg.historyDir,
@@ -40,6 +56,13 @@ class OrdoController extends ChangeNotifier {
           httpClient: _httpClient,
           cacheFilePath: _xdg.aiCacheFilePath,
         );
+    cleaner = cleanerController ??
+        DesktopCleanerController(
+          storageTools: _storageTools,
+          homeDirProvider: () => _xdg.homeDir,
+          xdgDataHomeProvider: () => _xdg.dataHome,
+          xdgCacheHomeProvider: () => _xdg.cacheHome,
+        );
     _config = initialConfig ?? RuleConfig.defaults();
     _targetDirectory = initialTargetDirectory ?? '/tmp/ordo_sandbox';
   }
@@ -49,9 +72,12 @@ class OrdoController extends ChangeNotifier {
   final XdgPaths _xdg;
   final SecretStorePort _secretStore;
   final http.Client _httpClient;
+  final LinuxStorageTools _storageTools;
   final bool autoCheckOllama;
   late final HistoryStore _historyStore;
   late final AiClassifier _aiClassifier;
+  late final DesktopCleanerController cleaner;
+  DesktopDirectorySummary? _activeSummary;
 
   late RuleConfig _config;
   late String _targetDirectory;
@@ -98,6 +124,16 @@ class OrdoController extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   List<HistoryIndexEntry> get historyEntries => _historyEntries;
+  DesktopDirectorySummary? get activeSummary => _activeSummary;
+
+  List<({String label, String path})> get quickDirectories => [
+        (label: 'Downloads', path: _xdg.downloadsDir),
+        (label: 'Documents', path: _xdg.documentsDir),
+        (label: 'Pictures', path: _xdg.picturesDir),
+      ];
+
+  Future<bool> revealInFileManager(String path) =>
+      _storageTools.revealInFileManager(path);
 
   bool get useAi => _config.aiConfig.enabled;
   AiProvider get aiProvider => _config.aiConfig.provider;
@@ -223,8 +259,24 @@ class OrdoController extends ChangeNotifier {
     await loadRulesFromDisk();
     await refreshStoredApiKeyState();
     await refreshHistory();
+    unawaited(_refreshTargetSummary());
+    unawaited(cleaner.refreshStorageStats());
     if (autoCheckOllama && aiProvider == AiProvider.ollama) {
       await testAiConnection();
+    }
+  }
+
+  Future<void> _refreshTargetSummary() async {
+    try {
+      final entries = await _fs.listTopLevelFiles(_targetDirectory);
+      final total = entries.fold<int>(0, (s, e) => s + e.sizeBytes);
+      _activeSummary = DesktopDirectorySummary(
+        fileCount: entries.length,
+        totalBytes: total,
+      );
+      notifyListeners();
+    } catch (_) {
+      _activeSummary = null;
     }
   }
 
@@ -503,6 +555,7 @@ class OrdoController extends ChangeNotifier {
     _selectedSourcePaths.clear();
     _errorMessage = null;
     notifyListeners();
+    unawaited(_refreshTargetSummary());
   }
 
   void setFilterSegmentIndex(int index) {
@@ -667,6 +720,7 @@ class OrdoController extends ChangeNotifier {
       _selectedSourcePaths
         ..clear()
         ..addAll(plan.actionableOperations.map((op) => op.sourcePath));
+      await _refreshTargetSummary();
       _statusMessage =
           'Preview ready: ${plan.moveCount} move(s), ${plan.duplicateCount} duplicate(s), ${plan.skipCount} skipped.';
     } catch (e) {
@@ -716,6 +770,7 @@ class OrdoController extends ChangeNotifier {
       _selectedSourcePaths
         ..clear()
         ..addAll(updatedPlan.actionableOperations.map((op) => op.sourcePath));
+      await _refreshTargetSummary();
       return batch;
     } catch (e) {
       _errorMessage = 'Execution failed: $e';
@@ -723,6 +778,71 @@ class OrdoController extends ChangeNotifier {
     } finally {
       _isExecuting = false;
       notifyListeners();
+    }
+  }
+
+  Future<String?> computeFileSha256(String sourcePath) async {
+    if (CleanerGuard.isProtectedPath(sourcePath)) return null;
+    try {
+      return await Isolate.run(() async {
+        final file = File(sourcePath);
+        if (!file.existsSync()) return null;
+        final stat = file.statSync();
+        if (stat.type != FileSystemEntityType.file) return null;
+        final digest = await sha256.bind(file.openRead()).first;
+        return digest.toString();
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> deleteSingleProposedFile(String sourcePath) async {
+    if (CleanerGuard.isProtectedPath(sourcePath)) {
+      _errorMessage = 'Protected system paths cannot be deleted.';
+      notifyListeners();
+      return false;
+    }
+
+    _errorMessage = null;
+    try {
+      await Isolate.run(() {
+        final file = File(sourcePath);
+        if (!file.existsSync()) {
+          throw const FileSystemException('File does not exist');
+        }
+        final stat = file.statSync();
+        if (stat.type == FileSystemEntityType.link) {
+          throw const FileSystemException('Refused deleting symlink');
+        }
+        if (stat.type != FileSystemEntityType.file) {
+          throw const FileSystemException('Not a regular file');
+        }
+        file.deleteSync();
+      });
+
+      final plan = _currentPlan;
+      if (plan != null) {
+        final remainingOps = plan.operations
+            .where((op) => op.sourcePath != sourcePath)
+            .toList(growable: false);
+        _currentPlan = ExecutionPlan(
+          planId: plan.planId,
+          targetDirectory: plan.targetDirectory,
+          createdAt: plan.createdAt,
+          operations: List<MoveOperation>.unmodifiable(remainingOps),
+        );
+      }
+      _selectedSourcePaths.remove(sourcePath);
+      await _refreshTargetSummary();
+      unawaited(cleaner.refreshStorageStats());
+      _statusMessage = 'Deleted ${p.basename(sourcePath)}.';
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _errorMessage = 'Could not delete ${p.basename(sourcePath)}: $e';
+      notifyListeners();
+      return false;
     }
   }
 

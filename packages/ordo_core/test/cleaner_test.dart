@@ -329,4 +329,90 @@ void main() {
       expect(protectedFile.existsSync(), isTrue);
     });
   });
+
+  group('Linux cleaner profile & LinuxCacheAndTrashScanner', () {
+    test('blocks Linux system roots and sensitive user directories', () {
+      for (final blocked in const [
+        '/',
+        '/bin/sh',
+        '/boot/vmlinuz',
+        '/etc/passwd',
+        '/lib/x86_64-linux-gnu/libc.so.6',
+        '/usr/bin/env',
+        '/var/log/syslog',
+        '/home/alice/.ssh/id_ed25519',
+        '/home/alice/.gnupg/secring.gpg',
+        '/home/alice/.pki/nssdb/cert9.db',
+        '/home/alice/.config/gtk-3.0/settings.ini',
+        '/home/alice/.local/share/keyrings/login.keyring',
+        '/home/alice/.local/share/ordo/history/batch.json',
+        '/home/alice/Projects/app/.git/HEAD',
+      ]) {
+        expect(CleanerGuard.isProtectedPath(blocked), isTrue, reason: blocked);
+      }
+
+      expect(
+        CleanerGuard.isProtectedPath('/home/alice/.local/share/Trash/files/old.txt'),
+        isFalse,
+      );
+      expect(
+        CleanerGuard.isProtectedPath('/home/alice/.cache/thumbnails/normal/thumb.png'),
+        isFalse,
+      );
+    });
+
+    test('detects Linux installers, swap/tilde junk, and user Trash/cache buckets', () async {
+      final home = Directory('/tmp/ordo_sandbox/core_linux_${DateTime.now().microsecondsSinceEpoch}');
+      await home.create(recursive: true);
+      addTearDown(() async {
+        if (await home.exists()) await home.delete(recursive: true);
+      });
+
+      File writeAt(String rel, int bytes) {
+        final f = File(p.joinAll([home.path, ...rel.split('/')]));
+        f.parent.createSync(recursive: true);
+        f.writeAsBytesSync(List<int>.filled(bytes, 5));
+        f.setLastModifiedSync(oldTimestamp);
+        return f;
+      }
+
+      writeAt('Downloads/app.deb', 500);
+      writeAt('Downloads/Tool.AppImage', 700);
+      writeAt('Downloads/my-app-installer.tar.gz', 600);
+      writeAt('Downloads/normal_photos.zip', 800);
+      writeAt('Documents/non_downloads.deb', 400);
+      writeAt('Documents/.draft.dart.swp', 120);
+      writeAt('Documents/notes.txt~', 90);
+      writeAt('.ssh/id_rsa', 256);
+      writeAt('Documents/repo/.git/HEAD', 64);
+      writeAt('.local/share/Trash/files/trashed_video.mp4', 1024);
+      writeAt('.cache/thumbnails/normal/thumb1.png', 200);
+      writeAt('.cache/pip/wheel.whl', 300);
+
+      final junkOut = JunkAndClutterScanner(
+        includeLinuxInstallers: true,
+        includeLinuxSwapAndTilde: true,
+      ).scanSync(
+        home.path,
+        explicitRoots: [
+          p.join(home.path, 'Downloads'),
+          p.join(home.path, 'Documents'),
+        ],
+      );
+
+      expect(
+        junkOut.installerItems.map((e) => e.name),
+        unorderedEquals(['app.deb', 'Tool.AppImage', 'my-app-installer.tar.gz']),
+      );
+      expect(
+        junkOut.junkItems.map((e) => e.name),
+        unorderedEquals(['.draft.dart.swp', 'notes.txt~']),
+      );
+
+      final buckets = LinuxCacheAndTrashScanner().scanSync(home.path);
+      expect(buckets[LinuxCacheAndTrashScanner.bucketTrash]?.single.name, 'trashed_video.mp4');
+      expect(buckets[LinuxCacheAndTrashScanner.bucketThumbnails]?.single.name, 'thumb1.png');
+      expect(buckets[LinuxCacheAndTrashScanner.bucketPip]?.single.name, 'wheel.whl');
+    });
+  });
 }

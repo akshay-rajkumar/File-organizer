@@ -26,9 +26,15 @@ class CleanerController extends ChangeNotifier {
     )? customScanner,
     Future<CleanExecutionReport> Function(List<CleanableItem> items)?
         customExecutor,
+    Future<FolderSpaceScanResult> Function(
+      String rootPath,
+      void Function(String phase, int scannedCount) onProgress,
+      bool Function() isCancelled,
+    )? customSpaceAnalyzer,
   })  : _bridge = storageBridge ?? AndroidStorageBridge(),
         _scanRunner = customScanner,
-        _deleteRunner = customExecutor;
+        _deleteRunner = customExecutor,
+        _spaceRunner = customSpaceAnalyzer;
 
   final AndroidStorageBridge _bridge;
   final String Function() storageRootProvider;
@@ -39,19 +45,29 @@ class CleanerController extends ChangeNotifier {
   )? _scanRunner;
   final Future<CleanExecutionReport> Function(List<CleanableItem> items)?
       _deleteRunner;
+  final Future<FolderSpaceScanResult> Function(
+    String rootPath,
+    void Function(String phase, int scannedCount) onProgress,
+    bool Function() isCancelled,
+  )? _spaceRunner;
 
   StorageVolumeStats? _volumeStats;
   CleanScanResult? _rawScanResult;
+  FolderSpaceScanResult? _folderSpaceResult;
   int _largeFileThresholdBytes = kDefaultLargeFileThresholdBytes;
 
   final Set<String> _selectedPaths = <String>{};
   bool _protectOldestDuplicate = true;
 
   bool _isScanning = false;
+  bool _isAnalyzingSpace = false;
   bool _isDeleting = false;
   bool _cancelRequested = false;
+  bool _spaceCancelRequested = false;
   String _scanPhase = '';
+  String _spaceScanPhase = '';
   int _filesScanned = 0;
+  int _spaceScannedFiles = 0;
   int _deleteProcessedCount = 0;
   int _deleteTotalCount = 0;
   int _deleteReclaimedBytesSoFar = 0;
@@ -59,13 +75,18 @@ class CleanerController extends ChangeNotifier {
   String? _errorMessage;
   String? _lastNotice;
   SendPort? _activeCancelPort;
+  SendPort? _spaceCancelPort;
 
   StorageVolumeStats? get volumeStats => _volumeStats;
+  FolderSpaceScanResult? get folderSpaceResult => _folderSpaceResult;
   int get largeFileThresholdBytes => _largeFileThresholdBytes;
   bool get isScanning => _isScanning;
+  bool get isAnalyzingSpace => _isAnalyzingSpace;
   bool get isDeleting => _isDeleting;
   String get scanPhase => _scanPhase;
+  String get spaceScanPhase => _spaceScanPhase;
   int get filesScanned => _filesScanned;
+  int get spaceScannedFiles => _spaceScannedFiles;
   int get deleteProcessedCount => _deleteProcessedCount;
   int get deleteTotalCount => _deleteTotalCount;
   int get deleteReclaimedBytesSoFar => _deleteReclaimedBytesSoFar;
@@ -110,7 +131,26 @@ class CleanerController extends ChangeNotifier {
       duplicateGroups: raw.duplicateGroups,
       largeFiles: filteredLarge,
       whatsappBuckets: raw.whatsappBuckets,
+      screenshotScan: raw.screenshotScan,
+      redundantArchiveScan: raw.redundantArchiveScan,
+      appMediaScan: raw.appMediaScan,
     );
+  }
+
+  ScreenshotScanResult? get screenshotScan => scanResult?.screenshotScan;
+  RedundantArchiveScanResult? get redundantArchiveScan =>
+      scanResult?.redundantArchiveScan;
+  AppMediaScanResult? get appMediaScan => scanResult?.appMediaScan;
+
+  Future<OpenFileResult> openFileWith(String path, {String? mimeType}) {
+    return _bridge.openFileWith(path, mimeType: mimeType);
+  }
+
+  Future<VideoThumbnailResult?> getVideoThumbnail(
+    String path, {
+    int maxSize = 320,
+  }) {
+    return _bridge.getVideoThumbnail(path, maxSize: maxSize);
   }
 
   /// Overview breakdown shown before or after a scan using `StatFs` volume
@@ -458,11 +498,10 @@ class CleanerController extends ChangeNotifier {
             .map((e) => e.path)
             .toList(growable: false);
         if (filePathsOnly.isNotEmpty) {
-          try {
-            await _bridge.notifyFilesDeleted(filePathsOnly);
-          } catch (_) {
-            // Best-effort MediaStore notification.
-          }
+          // Notify MediaStore without blocking the Deleting HUD on MediaProvider IPC.
+          unawaited(
+            _bridge.notifyFilesDeleted(filePathsOnly).catchError((_) => 0),
+          );
         }
         await refreshStorageStats();
       }
@@ -499,7 +538,6 @@ class CleanerController extends ChangeNotifier {
             _deleteCurrentFile,
             _deleteReclaimedBytesSoFar,
           );
-          notifyListeners();
         } else if (type == 'done') {
           if (!completer.isCompleted) {
             completer.complete(message['report'] as CleanExecutionReport);
@@ -585,7 +623,149 @@ class CleanerController extends ChangeNotifier {
       duplicateGroups: newGroups,
       largeFiles: newLarge,
       whatsappBuckets: newWhatsApp,
+      screenshotScan: raw.screenshotScan?.removeDeletedPaths(deleted),
+      redundantArchiveScan: raw.redundantArchiveScan?.removeDeletedPaths(deleted),
+      appMediaScan: raw.appMediaScan?.removeDeletedPaths(deleted),
     );
+    _folderSpaceResult = _folderSpaceResult?.removeDeletedPaths(deleted);
+    _bridge.evictVideoThumbnailCache(deleted);
+  }
+
+  /// Syncs deletions performed outside [CleanerController] (e.g. from the File
+  /// Details sheet opened inside Folder Space Analyzer).
+  Future<void> recordExternalDeletedPaths(Set<String> deleted) async {
+    if (deleted.isEmpty) return;
+    _pruneDeletedPaths(deleted);
+    await refreshStorageStats();
+    notifyListeners();
+  }
+
+  void selectScreenshotsOlderThan30Days() {
+    final scan = screenshotScan;
+    if (scan == null) return;
+    for (final item in scan.items) {
+      if (item.ageBucket == ScreenshotAgeBucket.days30To90 ||
+          item.ageBucket == ScreenshotAgeBucket.olderThan90Days) {
+        _selectedPaths.add(item.path);
+      }
+    }
+    _lastNotice = null;
+    notifyListeners();
+  }
+
+  void selectExactRedundantArchives() {
+    final scan = redundantArchiveScan;
+    if (scan == null) return;
+    for (final item in scan.items) {
+      if (item.confidence == ArchiveMatchConfidence.exact) {
+        _selectedPaths.add(item.archivePath);
+      } else {
+        _selectedPaths.remove(item.archivePath);
+      }
+    }
+    _lastNotice = null;
+    notifyListeners();
+  }
+
+  Future<void> analyzeFolderSpace({bool forceRefresh = false}) async {
+    if (_isAnalyzingSpace) return;
+    if (!forceRefresh && _folderSpaceResult != null) return;
+
+    _isAnalyzingSpace = true;
+    _spaceCancelRequested = false;
+    _spaceScanPhase = 'Analyzing folder space...';
+    _spaceScannedFiles = 0;
+    notifyListeners();
+
+    await refreshStorageStats();
+    final rootPath = storageRootProvider();
+
+    try {
+      final result = _spaceRunner != null
+          ? await _spaceRunner(
+              rootPath,
+              (phase, count) {
+                _spaceScanPhase = phase;
+                _spaceScannedFiles = count;
+                notifyListeners();
+              },
+              () => _spaceCancelRequested,
+            )
+          : await _runSpaceAnalysisInIsolate(rootPath);
+      if (!_spaceCancelRequested) {
+        _folderSpaceResult = result;
+      }
+    } catch (e) {
+      if (!_spaceCancelRequested) {
+        _errorMessage = 'Folder space analysis failed: $e';
+      }
+    } finally {
+      _isAnalyzingSpace = false;
+      _spaceCancelPort = null;
+      _spaceScanPhase = '';
+      notifyListeners();
+    }
+  }
+
+  void cancelSpaceAnalysis() {
+    if (!_isAnalyzingSpace) return;
+    _spaceCancelRequested = true;
+    _spaceCancelPort?.send(true);
+    _spaceScanPhase = 'Cancelling...';
+    notifyListeners();
+  }
+
+  Future<FolderSpaceScanResult> _runSpaceAnalysisInIsolate(
+    String rootPath,
+  ) async {
+    final receivePort = ReceivePort();
+    final completer = Completer<FolderSpaceScanResult>();
+    Isolate? isolate;
+
+    late final StreamSubscription<dynamic> sub;
+    sub = receivePort.listen((message) {
+      if (message is SendPort) {
+        _spaceCancelPort = message;
+        if (_spaceCancelRequested) {
+          message.send(true);
+        }
+        return;
+      }
+      if (message is Map<dynamic, dynamic>) {
+        final type = message['type'];
+        if (type == 'progress') {
+          _spaceScanPhase = (message['phase'] as String?) ?? '';
+          _spaceScannedFiles = (message['count'] as int?) ?? 0;
+          notifyListeners();
+        } else if (type == 'done') {
+          if (!completer.isCompleted) {
+            completer.complete(message['result'] as FolderSpaceScanResult);
+          }
+        } else if (type == 'error') {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              StateError((message['error'] as String?) ?? 'Analysis failed'),
+            );
+          }
+        }
+      }
+    });
+
+    try {
+      isolate = await Isolate.spawn<_ScanIsolateRequest>(
+        _folderSpaceIsolateMain,
+        _ScanIsolateRequest(
+          replyPort: receivePort.sendPort,
+          rootPath: rootPath,
+        ),
+        errorsAreFatal: true,
+      );
+      return await completer.future;
+    } finally {
+      await sub.cancel();
+      receivePort.close();
+      isolate?.kill(priority: Isolate.immediate);
+    }
   }
 
   Future<bool> openSystemStorageSettings() async {
@@ -682,6 +862,36 @@ Future<void> _cleanerScanIsolateMain(_ScanIsolateRequest request) async {
       return;
     }
 
+    final screenshotScan = ScreenshotScanner().scanSync(
+      request.rootPath,
+      isCancelled: () => cancelled,
+      onProgress: sendProgress,
+    );
+    if (cancelled) {
+      cancelPort.close();
+      return;
+    }
+
+    final redundantArchiveScan = RedundantArchiveScanner().scanSync(
+      request.rootPath,
+      isCancelled: () => cancelled,
+      onProgress: sendProgress,
+    );
+    if (cancelled) {
+      cancelPort.close();
+      return;
+    }
+
+    final appMediaScan = AppMediaScanner().scanSync(
+      request.rootPath,
+      isCancelled: () => cancelled,
+      onProgress: sendProgress,
+    );
+    if (cancelled) {
+      cancelPort.close();
+      return;
+    }
+
     sw.stop();
     final scannedSum =
         junkOut.categoryBytes.values.fold<int>(0, (s, v) => s + v);
@@ -700,8 +910,42 @@ Future<void> _cleanerScanIsolateMain(_ScanIsolateRequest request) async {
       duplicateGroups: duplicateGroups,
       largeFiles: largeFiles,
       whatsappBuckets: whatsappBuckets,
+      screenshotScan: screenshotScan,
+      redundantArchiveScan: redundantArchiveScan,
+      appMediaScan: appMediaScan,
     );
     request.replyPort.send({'type': 'done', 'result': result});
+  } catch (e) {
+    request.replyPort.send({'type': 'error', 'error': e.toString()});
+  } finally {
+    cancelPort.close();
+  }
+}
+
+Future<void> _folderSpaceIsolateMain(_ScanIsolateRequest request) async {
+  var cancelled = false;
+  final cancelPort = ReceivePort();
+  cancelPort.listen((_) {
+    cancelled = true;
+  });
+  request.replyPort.send(cancelPort.sendPort);
+
+  try {
+    final result = FolderSpaceAnalyzer().analyzeSync(
+      request.rootPath,
+      rootDisplayName: 'Storage',
+      isCancelled: () => cancelled,
+      onProgress: (phase, count) {
+        request.replyPort.send({
+          'type': 'progress',
+          'phase': phase,
+          'count': count,
+        });
+      },
+    );
+    if (!cancelled) {
+      request.replyPort.send({'type': 'done', 'result': result});
+    }
   } catch (e) {
     request.replyPort.send({'type': 'error', 'error': e.toString()});
   } finally {
@@ -720,17 +964,22 @@ class _DeleteIsolateRequest {
 }
 
 Future<void> _cleanerDeleteIsolateMain(_DeleteIsolateRequest request) async {
+  final throttleSw = Stopwatch()..start();
   try {
     final report = SafeCleanerExecutor().executeSync(
       request.items,
       onProgress: (deletedSoFar, totalCount, fileName, reclaimedBytes) {
-        request.replyPort.send({
-          'type': 'progress',
-          'deleted': deletedSoFar,
-          'total': totalCount,
-          'file': fileName,
-          'bytes': reclaimedBytes,
-        });
+        if (deletedSoFar >= totalCount ||
+            throttleSw.elapsedMilliseconds >= 40) {
+          throttleSw.reset();
+          request.replyPort.send({
+            'type': 'progress',
+            'deleted': deletedSoFar,
+            'total': totalCount,
+            'file': fileName,
+            'bytes': reclaimedBytes,
+          });
+        }
       },
     );
     request.replyPort.send({'type': 'done', 'report': report});

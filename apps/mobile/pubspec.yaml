@@ -19,6 +19,7 @@ dependencies:
     path: ../../packages/ordo_android
   ordo_core:
     path: ../../packages/ordo_core
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:

@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  crypto: ^3.0.6
   cupertino_ui: ^1.1.0
   file_picker: ^12.3.0
   flutter_secure_storage: ^11.2.0
@@ -29,6 +30,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/ordo_icon.png
   fonts:
     - family: Inter
       fonts:

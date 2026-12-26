@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <glib.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -34,6 +35,17 @@ static void my_application_activate(GApplication* application) {
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
   gtk_window_set_title(window, "Ordo");
+
+  g_autofree gchar* exe_path = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe_path != nullptr) {
+    g_autofree gchar* exe_dir = g_path_get_dirname(exe_path);
+    g_autofree gchar* bundled_icon = g_build_filename(
+        exe_dir, "data", "flutter_assets", "assets", "branding", "ordo_icon.png",
+        nullptr);
+    if (g_file_test(bundled_icon, G_FILE_TEST_EXISTS)) {
+      gtk_window_set_icon_from_file(window, bundled_icon, nullptr);
+    }
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

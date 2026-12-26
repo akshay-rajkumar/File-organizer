@@ -999,11 +999,9 @@ class MobileController extends ChangeNotifier {
         file.deleteSync();
       });
 
-      try {
-        await _bridge.notifyFilesDeleted([sourcePath]);
-      } catch (_) {
-        // MediaStore refresh is best-effort.
-      }
+      unawaited(
+        _bridge.notifyFilesDeleted([sourcePath]).catchError((_) => 0),
+      );
 
       final plan = _currentPlan;
       if (plan != null) {

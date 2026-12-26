@@ -11,7 +11,10 @@ enum StorageMediaBucket {
 
   final String label;
 
-  static StorageMediaBucket fromExtension(String ext) {
+  static StorageMediaBucket fromExtension(
+    String ext, {
+    bool includeLinuxInstallers = false,
+  }) {
     final normalized = ext.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
     return switch (normalized) {
       'jpg' ||
@@ -53,6 +56,14 @@ enum StorageMediaBucket {
       'csv' =>
         StorageMediaBucket.documents,
       'apk' || 'apks' || 'xapk' => StorageMediaBucket.apks,
+      'deb' ||
+      'rpm' ||
+      'appimage' ||
+      'flatpakref' ||
+      'snap' ||
+      'run'
+          when includeLinuxInstallers =>
+        StorageMediaBucket.apks,
       'zip' ||
       'tar' ||
       'gz' ||

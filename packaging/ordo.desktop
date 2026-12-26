@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ordo
+GenericName=Smart File Organizer & Storage Cleaner
+Comment=Local-first rule & AI file organizer and storage cleaner
+Exec=ordo_desktop
+Icon=ordo
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=files;organizer;cleaner;duplicates;storage;
+StartupWMClass=io.github.akshayrajkumar.ordo_desktop
