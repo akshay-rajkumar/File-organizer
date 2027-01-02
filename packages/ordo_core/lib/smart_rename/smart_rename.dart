@@ -1,9 +1,13 @@
 export 'config/smart_rename_rules.dart';
 export 'engine/discovery_scanner.dart';
 export 'engine/document_classifier.dart';
+export 'engine/evidence_reconciler.dart';
 export 'engine/filename_generation_service.dart';
+export 'engine/filename_quality_scorer.dart';
 export 'engine/filename_sanitizer.dart';
 export 'engine/keyword_extractor.dart';
+export 'engine/layout_analyzer.dart';
+export 'engine/personalization_store.dart';
 export 'engine/rename_history_repository.dart';
 export 'engine/sensitive_data_redactor.dart';
 export 'engine/smart_rename_pipeline.dart';

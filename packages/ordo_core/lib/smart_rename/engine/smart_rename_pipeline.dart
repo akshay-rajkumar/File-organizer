@@ -8,6 +8,7 @@ import '../ports/smart_rename_ports.dart';
 import 'document_classifier.dart';
 import 'filename_generation_service.dart';
 import 'filename_sanitizer.dart';
+import 'personalization_store.dart';
 import 'rename_history_repository.dart';
 
 class BatchExecutionItem {
@@ -35,15 +36,20 @@ class SmartRenamePipeline {
     DocumentClassifier? classifier,
     FilenameGenerationService? generationService,
     RenameConflictResolver? conflictResolver,
+    PersonalizationStore? personalizationStore,
   })  : _extractionService = extractionService,
         _safeRenamePort = safeRenamePort,
         _historyRepository = historyRepository,
         _classifier =
             classifier ?? DocumentClassifier(catalog: catalog),
         _generationService =
-            generationService ?? FilenameGenerationService(),
+            generationService ??
+                FilenameGenerationService(
+                  personalizationStore: personalizationStore,
+                ),
         _conflictResolver =
-            conflictResolver ?? const RenameConflictResolver();
+            conflictResolver ?? const RenameConflictResolver(),
+        _personalizationStore = personalizationStore;
 
   final ContentExtractionService _extractionService;
   final SafeRenamePort _safeRenamePort;
@@ -51,6 +57,7 @@ class SmartRenamePipeline {
   final DocumentClassifier _classifier;
   final FilenameGenerationService _generationService;
   final RenameConflictResolver _conflictResolver;
+  final PersonalizationStore? _personalizationStore;
 
   Future<SmartRenameSuggestion> analyzeFile({
     required String sourcePath,
@@ -59,6 +66,7 @@ class SmartRenamePipeline {
     String? mimeType,
     Set<String>? siblingNamesInDir,
     Set<String>? plannedBatchNames,
+    PersonalizationStore? personalizationOverride,
   }) async {
     final extracted = await _extractionService.extract(
       sourcePath: sourcePath,
@@ -70,6 +78,7 @@ class SmartRenamePipeline {
       content: extracted,
       classification: classification,
       preferences: preferences,
+      personalizationOverride: personalizationOverride ?? _personalizationStore,
     );
 
     if (!rawSuggestion.isSupported) return rawSuggestion;

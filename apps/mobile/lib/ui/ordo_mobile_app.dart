@@ -17,23 +17,28 @@ import 'package:video_player/video_player.dart';
 
 import '../constants/privacy_policy.dart';
 import '../controllers/cleaner_controller.dart';
+import '../controllers/files_controller.dart';
 import '../controllers/mobile_controller.dart';
 
 part 'app_media_cleaner_sheet.dart';
 part 'clean_tab.dart';
 part 'file_details_sheet.dart';
+part 'file_preview_rename_screen.dart';
+part 'files_tab.dart';
 part 'folder_space_analyzer_page.dart';
 part 'ios_progress_hud.dart';
 part 'media_compressor_sheet.dart';
 part 'photo_quality_sheet.dart';
 part 'redundant_archive_sheet.dart';
 part 'rename_preferences_screen.dart';
+part 'rename_tab.dart';
 part 'screenshot_cleaner_sheet.dart';
 part 'smart_rename_review_screen.dart';
 part 'smart_rename_sheet.dart';
 part 'swipe_album_picker_sheet.dart';
 part 'swipe_clean_screen.dart';
 part 'swipe_trash_review_sheet.dart';
+part 'unified_history_sheet.dart';
 part 'unified_media_grid.dart';
 part 'unified_media_lightbox.dart';
 
@@ -413,6 +418,7 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
     GlassLargeTitleController(),
     GlassLargeTitleController(),
     GlassLargeTitleController(),
+    GlassLargeTitleController(),
   ];
 
   @override
@@ -451,9 +457,10 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
   }
 
   String get _currentTitle => switch (_selectedTab) {
-        0 => 'Organize',
-        1 => 'Clean',
-        2 => 'History',
+        0 => 'Files',
+        1 => 'Organize',
+        2 => 'Smart Rename',
+        3 => 'Clean',
         _ => 'Swipe',
       };
 
@@ -504,6 +511,17 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
               ? [
                   Opacity(
                     opacity: barOpacity,
+                    child: _HistoryHeaderButton(
+                      isDark: c.isDark,
+                      reduceTransparency: c.reduceTransparency,
+                      onTap: () => openUnifiedHistoryPage(
+                        context: context,
+                        controller: ctrl,
+                      ),
+                    ),
+                  ),
+                  Opacity(
+                    opacity: barOpacity,
                     child: _SettingsHeaderButton(
                       isDark: c.isDark,
                       reduceTransparency: c.reduceTransparency,
@@ -534,16 +552,16 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
       context: context,
       quality: ctrl.reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
-      title: 'Apply Selected Moves?',
+      title: 'Organize $count Selected ${count == 1 ? 'File' : 'Files'}?',
       message:
-          'Organize $count selected file${count == 1 ? '' : 's'} in ${ctrl.activeFolderName}? Every batch can be undone anytime in History.',
+          'Organize $count selected ${count == 1 ? 'file' : 'files'} in ${ctrl.activeFolderName}? You can undo anytime in History.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
           onPressed: () => Navigator.of(context).pop(),
         ),
         GlassDialogAction(
-          label: 'Apply Moves',
+          label: 'Organize',
           isPrimary: true,
           tintColor: c.accentBlue,
           onPressed: () async {
@@ -594,38 +612,67 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
         children: [
           _AnimatedTabSlot(
             active: _selectedTab == 0,
-            child: _IosOrganizeTab(
-              key: const ValueKey('tab_organize'),
+            child: _IosFilesTab(
+              key: const ValueKey('tab_files'),
               controller: ctrl,
               titleController: _titleControllers[0],
+              onOpenHistory: () => openUnifiedHistoryPage(
+                context: context,
+                controller: ctrl,
+              ),
               onOpenSettings: () => _openSettingsPage(context, ctrl),
+              onOrganizeFolder: (folderPath) {
+                unawaited(ctrl.selectTargetDirectory(folderPath));
+                _switchTab(1);
+              },
             ),
           ),
           _AnimatedTabSlot(
             active: _selectedTab == 1,
-            child: _IosCleanTab(
-              key: const ValueKey('tab_clean'),
+            child: _IosOrganizeTab(
+              key: const ValueKey('tab_organize'),
               controller: ctrl,
               titleController: _titleControllers[1],
+              onOpenHistory: () => openUnifiedHistoryPage(
+                context: context,
+                controller: ctrl,
+              ),
               onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
           _AnimatedTabSlot(
             active: _selectedTab == 2,
-            child: _IosHistoryTab(
-              key: const ValueKey('tab_history'),
+            child: _IosRenameTab(
+              key: const ValueKey('tab_rename'),
               controller: ctrl,
               titleController: _titleControllers[2],
+              onOpenHistory: () => openUnifiedHistoryPage(
+                context: context,
+                controller: ctrl,
+              ),
               onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
           _AnimatedTabSlot(
             active: _selectedTab == 3,
+            child: _IosCleanTab(
+              key: const ValueKey('tab_clean'),
+              controller: ctrl,
+              titleController: _titleControllers[3],
+              onOpenHistory: () => openUnifiedHistoryPage(
+                context: context,
+                controller: ctrl,
+              ),
+              onOpenSettings: () => _openSettingsPage(context, ctrl),
+            ),
+          ),
+          _AnimatedTabSlot(
+            active: _selectedTab == 4,
             child: _IosSwipeTab(
               key: const ValueKey('tab_swipe'),
               controller: ctrl,
-              titleController: _titleControllers[3],
-              isActive: _selectedTab == 3,
+              titleController: _titleControllers[4],
+              isActive: _selectedTab == 4,
               onOpenSettings: () => _openSettingsPage(context, ctrl),
             ),
           ),
@@ -639,13 +686,14 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
             !ctrl.hasAllFilesAccess && !ctrl.disclosureDeferred;
         final actionableCount = ctrl.selectedActionableCount;
         final showApplyAccessory =
-            ctrl.hasAllFilesAccess && _selectedTab == 0 && actionableCount > 0;
+            ctrl.hasAllFilesAccess && _selectedTab == 1 && actionableCount > 0;
         final busyDeleting = ctrl.cleaner.isDeleting;
 
         return PopScope(
-          canPop: !(ctrl.isExecuting || busyDeleting),
+          canPop: !(ctrl.isExecuting || busyDeleting) && _selectedTab == 0,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && (ctrl.isExecuting || busyDeleting)) {
+            if (didPop) return;
+            if (ctrl.isExecuting || busyDeleting) {
               GlassToast.show(
                 context,
                 message: busyDeleting
@@ -653,6 +701,10 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                     : 'Wait for active file organization to finish.',
                 type: GlassToastType.warning,
               );
+              return;
+            }
+            if (_selectedTab != 0) {
+              _switchTab(0);
             }
           },
           child: GlassScaffold(
@@ -669,13 +721,13 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                 : Center(
                     heightFactor: 1.0,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 540),
+                      constraints: const BoxConstraints(maxWidth: 560),
                       child: RepaintBoundary(
                         child: GlassTabBar.bottom(
                           selectedIndex: _selectedTab,
                           onTabSelected: _switchTab,
-                          horizontalPadding: 16,
-                          verticalPadding: 12,
+                          horizontalPadding: 10,
+                          verticalPadding: 10,
                           quality: reduceTransparency
                               ? GlassQuality.minimal
                               : null,
@@ -697,7 +749,8 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                                     reduceTransparency: reduceTransparency,
                                     borderRadius: 16,
                                     child: _IosPrimarySquircleButton(
-                                      label: 'Apply Selected ($actionableCount)',
+                                      label:
+                                          'Organize $actionableCount ${actionableCount == 1 ? 'File' : 'Files'}',
                                       height: 50,
                                       isDark: isDark,
                                       reduceTransparency: reduceTransparency,
@@ -711,17 +764,26 @@ class _OrdoMobileShellState extends State<_OrdoMobileShell>
                             GlassTab(
                               icon: Icon(CupertinoIcons.folder),
                               activeIcon: Icon(CupertinoIcons.folder_fill),
+                              label: 'Files',
+                            ),
+                            GlassTab(
+                              icon: Icon(
+                                CupertinoIcons.folder_badge_person_crop,
+                              ),
+                              activeIcon: Icon(
+                                CupertinoIcons.folder_badge_person_crop,
+                              ),
                               label: 'Organize',
                             ),
                             GlassTab(
-                              icon: Icon(CupertinoIcons.paintbrush),
-                              activeIcon: Icon(CupertinoIcons.paintbrush_fill),
-                              label: 'Clean',
+                              icon: Icon(CupertinoIcons.wand_stars),
+                              activeIcon: Icon(CupertinoIcons.wand_stars),
+                              label: 'Rename',
                             ),
                             GlassTab(
-                              icon: Icon(CupertinoIcons.clock),
-                              activeIcon: Icon(CupertinoIcons.clock_fill),
-                              label: 'History',
+                              icon: Icon(Icons.cleaning_services_outlined),
+                              activeIcon: Icon(Icons.cleaning_services),
+                              label: 'Clean',
                             ),
                             GlassTab(
                               icon: Icon(CupertinoIcons.rectangle_stack),
@@ -809,7 +871,10 @@ class _AnimatedTabSlotState extends State<_AnimatedTabSlot>
             begin: const Offset(0, 0.012),
             end: Offset.zero,
           ).animate(curved),
-          child: widget.child,
+          child: TickerMode(
+            enabled: widget.active,
+            child: widget.child,
+          ),
         ),
       ),
     );
@@ -1605,11 +1670,13 @@ class _IosOrganizeTab extends StatefulWidget {
     super.key,
     required this.controller,
     required this.titleController,
+    this.onOpenHistory,
     this.onOpenSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final VoidCallback? onOpenHistory;
   final VoidCallback? onOpenSettings;
 
   @override
@@ -1659,6 +1726,8 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
 
               Future<void> promptNewFolder() async {
                 final nameCtrl = TextEditingController();
+                var dialogOpen = true;
+                var dialogActionDone = false;
                 await GlassDialog.show<void>(
                   context: sheetCtx,
                   quality: reduceTransparency ? GlassQuality.minimal : null,
@@ -1678,19 +1747,27 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                   actions: [
                     GlassDialogAction(
                       label: 'Cancel',
-                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                      onPressed: () {
+                        if (!dialogOpen || dialogActionDone) return;
+                        dialogActionDone = true;
+                        Navigator.of(sheetCtx, rootNavigator: true).pop();
+                      },
                     ),
                     GlassDialogAction(
                       label: 'Create',
                       isPrimary: true,
                       tintColor: c.accentBlue,
                       onPressed: () async {
+                        if (!dialogOpen || dialogActionDone) return;
+                        dialogActionDone = true;
                         final ok = await ctrl.createSubfolder(
                           currentPath,
                           nameCtrl.text,
                         );
-                        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-                        if (ok) {
+                        if (sheetCtx.mounted && dialogOpen) {
+                          Navigator.of(sheetCtx, rootNavigator: true).pop();
+                        }
+                        if (ok && sheetCtx.mounted) {
                           setSheetState(() {
                             foldersFuture =
                                 ctrl.browseSubdirectories(currentPath);
@@ -1699,7 +1776,7 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                       },
                     ),
                   ],
-                );
+                ).whenComplete(() => dialogOpen = false);
                 nameCtrl.dispose();
               }
 
@@ -1860,7 +1937,7 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
         final hasPreviewRows = plan != null && filteredOps.isNotEmpty;
 
     final coldArchiveLabel = ctrl.coldArchiveDays == null
-        ? 'Archive: Off'
+        ? 'Archive Options'
         : 'Archive: ${ctrl.coldArchiveDays}d';
 
     final dotColor = ctrl.checkingAi
@@ -2057,6 +2134,12 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                 ),
                 const SizedBox(width: 8),
               ],
+              _HistoryHeaderButton(
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                onTap: () => widget.onOpenHistory?.call(),
+              ),
+              const SizedBox(width: 4),
               _SettingsHeaderButton(
                 isDark: isDark,
                 reduceTransparency: reduceTransparency,
@@ -2105,39 +2188,46 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
             ),
           )
         else ...[
-          // Quick Folder Selector Strip
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+          // Step 1: Responsive Folder Selector (no horizontal clipping)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final preset
-                      in ctrl.standardDirectories.where((d) => d.id != 'root')) ...[
-                    _QuickFolderChip(
-                      label: preset.name,
-                      icon: CupertinoIcons.folder_fill,
-                      selected: ctrl.targetDirectory == preset.path,
-                      isDark: isDark,
-                      reduceTransparency: reduceTransparency,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        ctrl.selectTargetDirectory(preset.path);
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  _QuickFolderChip(
-                    label: 'Browse...',
-                    icon: CupertinoIcons.ellipsis_circle,
-                    selected: !ctrl.standardDirectories.any(
-                      (d) => d.path == ctrl.targetDirectory,
-                    ),
-                    isDark: isDark,
-                    reduceTransparency: reduceTransparency,
-                    onTap: _openFolderBrowserSheet,
+                  Text(
+                    'STEP 1 · CHOOSE A FOLDER',
+                    style: _IosTypography.microLabel(isDark),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in ctrl.standardDirectories
+                          .where((d) => d.id != 'root'))
+                        _QuickFolderChip(
+                          label: preset.name,
+                          icon: CupertinoIcons.folder_fill,
+                          selected: ctrl.targetDirectory == preset.path,
+                          isDark: isDark,
+                          reduceTransparency: reduceTransparency,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            ctrl.selectTargetDirectory(preset.path);
+                          },
+                        ),
+                      _QuickFolderChip(
+                        label: 'Browse...',
+                        icon: CupertinoIcons.ellipsis_circle,
+                        selected: !ctrl.standardDirectories.any(
+                          (d) => d.path == ctrl.targetDirectory,
+                        ),
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency,
+                        onTap: _openFolderBrowserSheet,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2147,13 +2237,13 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
               16,
-              14,
+              8,
               16,
               hasPreviewRows ? 0 : bottomReserve.toDouble(),
             ),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                // Active Folder Summary Card
+                // Selected Folder Summary Card + Step 2 trigger
                 RepaintBoundary(
                   child: _IosGroupedCard(
                     isDark: isDark,
@@ -2194,51 +2284,63 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                     ctrl.loadingSummary
                                         ? 'Counting files...'
                                         : '${ctrl.activeSummary.fileCount} files · ${ctrl.activeSummary.formattedSize}',
-                                    style: _IosTypography.mono(
-                                      isDark,
-                                      fontSize: 12,
-                                      color: c.secondaryText,
+                                    style: _IosTypography.secondary(isDark)
+                                        .copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                                   ),
                                 ],
                               ),
                             ),
+                            _IosCircleIconButton(
+                              icon: CupertinoIcons.info_circle,
+                              isDark: isDark,
+                              onPressed: () {
+                                GlassDialog.show<void>(
+                                  context: context,
+                                  quality: reduceTransparency
+                                      ? GlassQuality.minimal
+                                      : null,
+                                  settings: c.overlaySettings,
+                                  title: ctrl.activeFolderName,
+                                  message:
+                                      'Files: ${ctrl.activeSummary.fileCount}\nTotal Size: ${ctrl.activeSummary.formattedSize}\n\nFolder Path:\n${ctrl.targetDirectory}',
+                                  actions: [
+                                    GlassDialogAction(
+                                      label: 'Close',
+                                      isPrimary: true,
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          ctrl.targetDirectory,
-                          overflow: TextOverflow.ellipsis,
-                          style: _IosTypography.mono(
-                            isDark,
-                            fontSize: 11.5,
-                            color: c.tertiaryText,
-                          ),
-                        ),
                         const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _IosPrimarySquircleButton(
-                                label: ctrl.isScanning
-                                    ? 'Scanning...'
-                                    : 'Scan & Preview',
-                                icon: ctrl.isScanning
-                                    ? CupertinoIcons.hourglass
-                                    : CupertinoIcons.search,
-                                height: 48,
-                                isDark: isDark,
-                                reduceTransparency: reduceTransparency,
-                                insideSolidCard: true,
-                                enabled: !ctrl.isScanning,
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  ctrl.scan();
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            _IosPullDownButton<int?>(
+                        LayoutBuilder(
+                          builder: (_, btnConstraints) {
+                            final primaryBtn = _IosPrimarySquircleButton(
+                              label: ctrl.isScanning
+                                  ? 'Scanning...'
+                                  : 'Preview Changes',
+                              icon: ctrl.isScanning
+                                  ? CupertinoIcons.hourglass
+                                  : CupertinoIcons.search,
+                              height: 48,
+                              isDark: isDark,
+                              reduceTransparency: reduceTransparency,
+                              insideSolidCard: true,
+                              enabled: !ctrl.isScanning,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                ctrl.scan();
+                              },
+                            );
+                            final archiveMenu = _IosPullDownButton<int?>(
                               isDark: isDark,
                               reduceTransparency: reduceTransparency,
                               insideSolidCard: true,
@@ -2269,8 +2371,28 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                   icon: CupertinoIcons.calendar,
                                 ),
                               ],
-                            ),
-                          ],
+                            );
+                            if (btnConstraints.maxWidth < 330) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  primaryBtn,
+                                  const SizedBox(height: 10),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: archiveMenu,
+                                  ),
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                Expanded(child: primaryBtn),
+                                const SizedBox(width: 10),
+                                Flexible(flex: 0, child: archiveMenu),
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -2278,87 +2400,7 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                 ),
                 const SizedBox(height: 14),
 
-                // Smart Rename Discovery Suggestion Banner
-                ListenableBuilder(
-                  listenable: ctrl.smartRename,
-                  builder: (context, _) {
-                    final sr = ctrl.smartRename;
-                    if (!sr.showDiscoveryBanner) {
-                      return const SizedBox.shrink();
-                    }
-                    final discovery = sr.discoveryResult!;
-                    final count = discovery.candidates.length;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _IosGroupedCard(
-                        isDark: isDark,
-                        reduceTransparency: reduceTransparency,
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: ShapeDecoration(
-                                color: c.aiBg,
-                                shape: ContinuousRectangleBorder(
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                              ),
-                              child: Icon(
-                                CupertinoIcons.wand_stars,
-                                size: 18,
-                                color: c.aiFg,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${CleanerController.pluralize(count, 'file')} could use better names',
-                                    style: _IosTypography.body(isDark),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Clean descriptive names analyzed locally',
-                                    style: _IosTypography.secondary(isDark),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: () => openSmartRenameReviewForPaths(
-                                context: context,
-                                controller: ctrl,
-                                directoryTitle: ctrl.activeFolderName,
-                                directoryPath: discovery.scannedDirectory,
-                                paths: discovery.candidates
-                                    .map((e) => e.path)
-                                    .toList(),
-                              ),
-                              child: _MutedPill(
-                                label: 'Review',
-                                bgColor: c.accentBlue,
-                                fgColor: Colors.white,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            _IosCircleIconButton(
-                              icon: CupertinoIcons.xmark,
-                              isDark: isDark,
-                              onPressed: sr.dismissDiscoveryBanner,
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-
-                // Scan Results / Preview List
+                // Step 2: Suggested Changes
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 240),
                   switchInCurve: Curves.easeOutCubic,
@@ -2409,20 +2451,20 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                   label: 'All (${plan.operations.length})',
                                 ),
                                 GlassSegment(
-                                  label: 'Moves (${plan.moveCount})',
+                                  label: 'To Move (${plan.moveCount})',
                                 ),
                                 GlassSegment(
-                                  label: 'Dups (${plan.duplicateCount})',
+                                  label: 'Duplicates (${plan.duplicateCount})',
                                 ),
                                 GlassSegment(
-                                  label: 'Skip (${plan.skipCount})',
+                                  label: 'Unchanged (${plan.skipCount})',
                                 ),
                               ],
                             ),
                             const SizedBox(height: 10),
                             GlassTextField(
                               controller: _searchController,
-                              placeholder: 'Filter files...',
+                              placeholder: 'Filter suggested files...',
                               prefixIcon: Icon(
                                 CupertinoIcons.search,
                                 size: 16,
@@ -2435,101 +2477,43 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                   _IosTypography.secondary(isDark),
                               onChanged: ctrl.setSearchQuery,
                             ),
-                            const SizedBox(height: 14),
+                            const SizedBox(height: 12),
                             Row(
                               children: [
-                                Text(
-                                  'PROPOSED (${filteredOps.length})',
-                                  style: _IosTypography.microLabel(isDark),
+                                Expanded(
+                                  child: Text(
+                                    'SUGGESTED CHANGES (${filteredOps.length})',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: _IosTypography.microLabel(isDark),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
-                                Expanded(
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerRight,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        GestureDetector(
-                                          onTap: () {
-                                            final paths = plan
-                                                .actionableOperations
-                                                .map((e) => e.sourcePath)
-                                                .where(
-                                                  (pth) => SmartRenameRuleCatalog
-                                                      .isSupportedExtension(
-                                                    p.extension(pth),
-                                                  ),
-                                                )
-                                                .toList();
-                                            if (paths.isEmpty) {
-                                              GlassToast.show(
-                                                context,
-                                                message:
-                                                    'No supported PDF, image, or text files to rename.',
-                                                type: GlassToastType.info,
-                                              );
-                                              return;
-                                            }
-                                            openSmartRenameReviewForPaths(
-                                              context: context,
-                                              controller: ctrl,
-                                              directoryTitle:
-                                                  ctrl.activeFolderName,
-                                              directoryPath:
-                                                  plan.targetDirectory,
-                                              paths: paths,
-                                            );
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 4,
-                                            ),
-                                            child: Text(
-                                              'Smart Rename',
-                                              style: _IosTypography.secondary(
-                                                      isDark)
-                                                  .copyWith(color: c.aiFg),
-                                            ),
-                                          ),
-                                        ),
-                                        Text('·',
-                                            style: _IosTypography.secondary(
-                                                isDark)),
-                                        GestureDetector(
-                                          onTap: ctrl.selectAllActionable,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 4,
-                                            ),
-                                            child: Text(
-                                              'Select All',
-                                              style: _IosTypography.secondary(
-                                                      isDark)
-                                                  .copyWith(color: c.accentBlue),
-                                            ),
-                                          ),
-                                        ),
-                                        Text('·',
-                                            style: _IosTypography.secondary(
-                                                isDark)),
-                                        GestureDetector(
-                                          onTap: ctrl.deselectAll,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 4,
-                                            ),
-                                            child: Text(
-                                              'None',
-                                              style: _IosTypography.secondary(
-                                                  isDark),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                GestureDetector(
+                                  onTap: ctrl.selectAllActionable,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      'Select All',
+                                      style: _IosTypography.secondary(isDark)
+                                          .copyWith(color: c.accentBlue),
+                                    ),
+                                  ),
+                                ),
+                                Text('·', style: _IosTypography.secondary(isDark)),
+                                GestureDetector(
+                                  onTap: ctrl.deselectAll,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      'Deselect All',
+                                      style: _IosTypography.secondary(isDark),
                                     ),
                                   ),
                                 ),
@@ -2745,12 +2729,18 @@ class _IosFilePreviewRow extends StatelessWidget {
     final isDup = operation.action == OperationAction.moveDuplicate;
     final isArchive = operation.action == OperationAction.archive;
     final fileName = p.basename(operation.sourcePath);
-    final relDest = p.relative(operation.destinationPath, from: targetDirectory);
-    final destText = isSkip ? operation.reason : relDest;
+    final ext = p.extension(fileName).replaceFirst('.', '').toLowerCase();
+    final currentFolder = p.basename(p.dirname(operation.sourcePath));
+    final destParent = p.dirname(operation.destinationPath);
+    final destRelFolder = p.relative(destParent, from: targetDirectory);
+    final destFolderLabel =
+        destRelFolder == '.' ? currentFolder : destRelFolder;
+    final folderTransitionText =
+        isSkip ? operation.reason : '$currentFolder → $destFolderLabel';
 
     final pillLabel = isDup
         ? 'Duplicate'
-        : (isArchive ? 'Archive' : (isSkip ? 'Skipped' : operation.category));
+        : (isArchive ? 'Archive' : (isSkip ? 'Unchanged' : operation.category));
     final (pillBg, pillFg) = isDup
         ? (c.duplicateBg, c.duplicateFg)
         : isArchive
@@ -2759,8 +2749,10 @@ class _IosFilePreviewRow extends StatelessWidget {
                 ? (c.skipBg, c.skipFg)
                 : (c.categoryBg, c.categoryFg);
 
+    final previewMeta = _FileKindMeta.fromExtension(ext);
+
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 58),
+      constraints: const BoxConstraints(minHeight: 62),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Row(
@@ -2804,24 +2796,60 @@ class _IosFilePreviewRow extends StatelessWidget {
                 ),
               ),
             ),
+            if (AppMediaScanner.isImagePath(operation.sourcePath))
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  color: c.inputFill,
+                  child: Image.file(
+                    File(operation.sourcePath),
+                    cacheWidth: 110,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Icon(
+                      previewMeta.icon,
+                      size: 18,
+                      color: previewMeta.color,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Container(
+                width: 38,
+                height: 38,
+                decoration: ShapeDecoration(
+                  color: previewMeta.color
+                      .withValues(alpha: isDark ? 0.22 : 0.14),
+                  shape: ContinuousRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: Icon(
+                  previewMeta.icon,
+                  size: 18,
+                  color: previewMeta.color,
+                ),
+              ),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     fileName,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: _IosTypography.body(isDark),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isSkip ? destText : '→ $destText',
+                    folderTransitionText,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: _IosTypography.mono(
-                      isDark,
-                      fontSize: 11.5,
-                      color: c.secondaryText,
-                    ),
+                    style: _IosTypography.secondary(isDark)
+                        .copyWith(fontSize: 12),
                   ),
                   const SizedBox(height: 5),
                   Wrap(
@@ -2969,451 +2997,6 @@ class _IosFilePreviewRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _IosHistoryTab extends StatelessWidget {
-  const _IosHistoryTab({
-    super.key,
-    required this.controller,
-    required this.titleController,
-    this.onOpenSettings,
-  });
-
-  final MobileController controller;
-  final GlassLargeTitleController titleController;
-  final VoidCallback? onOpenSettings;
-
-  Future<void> _confirmUndo(BuildContext context, {String? batchId}) async {
-    final ctrl = controller;
-    final c = _IosColors(
-      ctrl.isDarkMode,
-      reduceTransparency: ctrl.reduceTransparency,
-    );
-    await GlassDialog.show<void>(
-      context: context,
-      quality: ctrl.reduceTransparency ? GlassQuality.minimal : null,
-      settings: c.overlaySettings,
-      title: batchId == null ? 'Undo Last Batch?' : 'Undo Batch?',
-      message: 'Restore moved files back to their original folder locations?',
-      actions: [
-        GlassDialogAction(
-          label: 'Cancel',
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        GlassDialogAction(
-          label: 'Undo Batch',
-          isDestructive: true,
-          isPrimary: true,
-          onPressed: () async {
-            Navigator.of(context).pop();
-            await showIosOperationHud<BatchLog?>(
-              context: context,
-              appController: ctrl,
-              activeTitle: 'Restoring...',
-              initialTotal: 0,
-              accentColor: c.accentBlue,
-              task: (_) => batchId == null
-                  ? ctrl.undoLast()
-                  : ctrl.undoBatch(batchId),
-              onResult: (log, hud) {
-                if (log == null) {
-                  hud.markCompleted(
-                    title: 'Nothing to Undo',
-                    subtitle: 'No active batch found',
-                  );
-                } else if (log.failureCount == 0) {
-                  hud.markCompleted(
-                    title: 'Restored',
-                    subtitle: 'Restored ${CleanerController.pluralize(log.successCount, 'file')}',
-                  );
-                } else {
-                  hud.markPartialError(
-                    title: 'Partially Restored',
-                    subtitle:
-                        '${log.successCount} restored · ${log.failureCount} skipped',
-                  );
-                }
-              },
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  void _openBatchDiffSheet(BuildContext context, HistoryIndexEntry entry) {
-    final ctrl = controller;
-    final isDark = ctrl.isDarkMode;
-    final c = _IosColors(isDark, reduceTransparency: ctrl.reduceTransparency);
-    final batchFuture = ctrl.loadBatchDetails(entry.batchId);
-
-    GlassModalSheet.show<void>(
-      context: context,
-      detents: const {GlassSheetDetent.fitted},
-      surfaceStyle: GlassSurfaceStyle.solid,
-      expandedColor: const Color(0xFFF6F6F9),
-      expandedDarkColor: const Color(0xFF1C1C1E),
-      builder: (sheetCtx) => SafeArea(
-        top: false,
-        child: DefaultTextStyle(
-          style: _IosTypography.base(isDark),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            child: FutureBuilder<BatchLog?>(
-              future: batchFuture,
-              initialData: ctrl.getBatchDetails(entry.batchId),
-              builder: (_, snapshot) {
-                final batch = snapshot.data;
-                final loading =
-                    snapshot.connectionState == ConnectionState.waiting &&
-                        batch == null;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Batch ${entry.batchId.substring(0, 8)}',
-                      style: _IosTypography.title(isDark),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${ctrl.friendlyDirectoryLabel(entry.targetDirectory)} · ${CleanerController.pluralize(entry.moveCount, 'file')}',
-                      style: _IosTypography.secondary(isDark),
-                    ),
-                    const SizedBox(height: 14),
-                    if (loading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20),
-                        child: Center(child: CupertinoActivityIndicator()),
-                      )
-                    else if (batch == null || batch.moves.isEmpty)
-                      Text(
-                        'No move records found.',
-                        style: _IosTypography.secondary(isDark),
-                      )
-                    else
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 300),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          physics: const BouncingScrollPhysics(),
-                          itemCount: batch.moves.length,
-                          separatorBuilder: (_, _) =>
-                              Divider(height: 1, color: c.hairlineDivider),
-                          itemBuilder: (_, idx) {
-                            final move = batch.moves[idx];
-                            final src = p.basename(move.sourcePath);
-                            final dst = p.relative(
-                              move.destinationPath,
-                              from: batch.targetDirectory,
-                            );
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(src, style: _IosTypography.body(isDark)),
-                                  Text(
-                                    '→ $dst',
-                                    style: _IosTypography.mono(
-                                      isDark,
-                                      fontSize: 11.5,
-                                      color: c.secondaryText,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        GlassButton.custom(
-                          onTap: () => Navigator.of(sheetCtx).pop(),
-                          surfaceStyle: GlassSurfaceStyle.solid,
-                          color: c.inputFill,
-                          size: GlassButtonSize.medium,
-                          shape:
-                              const LiquidRoundedSuperellipse(borderRadius: 14),
-                          child:
-                              Text('Close', style: _IosTypography.button(isDark)),
-                        ),
-                        if (!entry.undone) ...[
-                          const SizedBox(width: 10),
-                          GlassButton.custom(
-                            onTap: () {
-                              Navigator.of(sheetCtx).pop();
-                              _confirmUndo(context, batchId: entry.batchId);
-                            },
-                            surfaceStyle: GlassSurfaceStyle.solid,
-                            color: c.destructiveRed,
-                            style: GlassButtonStyle.prominent,
-                            tintColor: c.destructiveRed,
-                            size: GlassButtonSize.medium,
-                            shape:
-                                const LiquidRoundedSuperellipse(borderRadius: 14),
-                            child: Text(
-                              'Undo Batch',
-                              style: _IosTypography.button(
-                                isDark,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final isDark = controller.isDarkMode;
-        final reduceTransparency = controller.reduceTransparency;
-        final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
-        final entries = controller.historyEntries;
-        final hasUndoable = entries.any((e) => !e.undone);
-
-        return CustomScrollView(
-      controller: titleController.scrollController,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      slivers: [
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: MediaQuery.paddingOf(context).top + 48.0,
-          ),
-        ),
-        GlassLargeTitle(
-          text: 'History',
-          controller: titleController,
-          fontSize: 32,
-          letterSpacing: -0.8,
-          padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 18, 10),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (hasUndoable) ...[
-                GlassButton.custom(
-                  onTap: () => _confirmUndo(context),
-                  useOwnLayer: !reduceTransparency,
-                  surfaceStyle: c.floatingSurfaceStyle,
-                  style: GlassButtonStyle.prominent,
-                  tintColor: c.accentBlue,
-                  color: reduceTransparency ? c.accentBlue : null,
-                  size: GlassButtonSize.small,
-                  shape: const LiquidRoundedSuperellipse(borderRadius: 1000),
-                  child: Text(
-                    'Undo Last Batch',
-                    style: _IosTypography.button(
-                      isDark,
-                      fontSize: 13,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              _SettingsHeaderButton(
-                isDark: isDark,
-                reduceTransparency: reduceTransparency,
-                onTap: () => onOpenSettings?.call(),
-              ),
-            ],
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ListenableBuilder(
-                  listenable: controller.smartRename,
-                  builder: (ctx, _) {
-                    final sr = controller.smartRename;
-                    final renameCount = sr.historyBatches.length;
-                    final hasInterrupted = sr.recoveredBatches.isNotEmpty;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _IosGroupedCard(
-                        isDark: isDark,
-                        reduceTransparency: reduceTransparency,
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  CupertinoIcons.wand_stars,
-                                  size: 18,
-                                  color: c.aiFg,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Smart Rename History ($renameCount)',
-                                    style: _IosTypography.body(isDark),
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () => showRenameHistorySheet(
-                                    context: context,
-                                    controller: controller,
-                                  ),
-                                  child: _MutedPill(
-                                    label: 'View & Undo',
-                                    bgColor: c.aiBg,
-                                    fgColor: c.aiFg,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (hasInterrupted) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                'Recovered interrupted rename batch after restart.',
-                                style: _IosTypography.secondary(isDark)
-                                    .copyWith(color: c.warningFg),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                if (entries.isEmpty)
-                  _IosGroupedCard(
-                    isDark: isDark,
-                    reduceTransparency: reduceTransparency,
-                    padding: const EdgeInsets.all(28),
-                    child: Column(
-                      children: [
-                        Text(
-                          'No History Yet',
-                          style: _IosTypography.title(isDark),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Executed file batches appear here so you can inspect or undo them anytime.',
-                          textAlign: TextAlign.center,
-                          style: _IosTypography.secondary(isDark),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  _IosGroupedCard(
-                    isDark: isDark,
-                    reduceTransparency: reduceTransparency,
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < entries.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              indent: 16,
-                              color: c.hairlineDivider,
-                            ),
-                          RepaintBoundary(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () =>
-                                  _openBatchDiffSheet(context, entries[i]),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 62),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        entries[i].undone
-                                            ? CupertinoIcons
-                                                .arrow_uturn_left_circle
-                                            : CupertinoIcons
-                                                .checkmark_seal_fill,
-                                        size: 20,
-                                        color: entries[i].undone
-                                            ? c.tertiaryText
-                                            : CupertinoColors.systemGreen,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              '${CleanerController.pluralize(entries[i].moveCount, 'file')} · ${controller.friendlyDirectoryLabel(entries[i].targetDirectory)}',
-                                              overflow: TextOverflow.ellipsis,
-                                              style:
-                                                  _IosTypography.body(isDark),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              entries[i]
-                                                  .executedAt
-                                                  .toLocal()
-                                                  .toString()
-                                                  .split('.')
-                                                  .first,
-                                              style: _IosTypography.secondary(
-                                                isDark,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      _MutedPill(
-                                        label: entries[i].undone
-                                            ? 'Undone'
-                                            : 'Active',
-                                        bgColor: entries[i].undone
-                                            ? c.skipBg
-                                            : c.activeBg,
-                                        fgColor: entries[i].undone
-                                            ? c.skipFg
-                                            : c.activeFg,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-      },
     );
   }
 }

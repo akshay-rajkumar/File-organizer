@@ -52,6 +52,7 @@ class CleanerController extends ChangeNotifier {
       CompressionSaveMode saveMode,
     )? customVideoCompressor,
     String? swipeReviewedFilePath,
+    this.onCleanupRecorded,
   })  : _bridge = storageBridge ?? AndroidStorageBridge(),
         _scanRunner = customScanner,
         _deleteRunner = customExecutor,
@@ -94,6 +95,11 @@ class CleanerController extends ChangeNotifier {
     CompressionSaveMode saveMode,
   )? _videoCompressorRunner;
   final SwipeCheckpointStore? _swipeCheckpointStore;
+  final Future<void> Function(
+    int deletedCount,
+    int reclaimedBytes,
+    List<String> namesPreview,
+  )? onCleanupRecorded;
 
   StorageVolumeStats? _volumeStats;
   CleanScanResult? _rawScanResult;
@@ -602,6 +608,19 @@ class CleanerController extends ChangeNotifier {
           // Notify MediaStore without blocking the Deleting HUD on MediaProvider IPC.
           unawaited(
             _bridge.notifyFilesDeleted(filePathsOnly).catchError((_) => 0),
+          );
+        }
+        if (report.deletedCount > 0 && onCleanupRecorded != null) {
+          unawaited(
+            onCleanupRecorded!(
+              report.deletedCount,
+              report.reclaimedBytes,
+              itemsToDelete
+                  .where((e) => deletedSet.contains(e.path))
+                  .map((e) => e.name)
+                  .take(5)
+                  .toList(),
+            ),
           );
         }
         await refreshStorageStats();

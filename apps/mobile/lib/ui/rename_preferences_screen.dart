@@ -366,6 +366,111 @@ class _RenamePreferencesScreenState extends State<_RenamePreferencesScreen> {
                               ),
                             ),
                           ],
+
+                          const SizedBox(height: 18),
+                          Text(
+                            'PERSONALIZED NAMING',
+                            style: _IosTypography.microLabel(isDark),
+                          ),
+                          const SizedBox(height: 8),
+                          _IosGroupedCard(
+                            isDark: isDark,
+                            reduceTransparency: reduceTransparency,
+                            child: Column(
+                              children: [
+                                GlassListTile(
+                                  title: Text(
+                                    'Learn From Your Edits',
+                                    style: _IosTypography.body(isDark),
+                                  ),
+                                  subtitle: Text(
+                                    'Remembers consistent abbreviations locally on-device (never personal info)',
+                                    style: _IosTypography.secondary(isDark),
+                                  ),
+                                  trailing: GlassSwitch(
+                                    value: sr.personalizationEnabled,
+                                    onChanged: (v) {
+                                      HapticFeedback.selectionClick();
+                                      sr.setPersonalizationEnabled(v);
+                                    },
+                                  ),
+                                ),
+                                for (final rule in sr.personalizationRules)
+                                  GlassListTile(
+                                    title: Text(
+                                      '${rule.sourcePhrase} -> ${rule.preferredToken}',
+                                      style: _IosTypography.body(isDark),
+                                    ),
+                                    subtitle: Text(
+                                      rule.isPinned
+                                          ? 'Custom rule'
+                                          : 'Learned from ${rule.hitCount} edits',
+                                      style: _IosTypography.secondary(isDark),
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _IosCircleIconButton(
+                                          icon: CupertinoIcons.pencil,
+                                          isDark: isDark,
+                                          onPressed: () => _openRuleDialog(
+                                            context,
+                                            existing: rule,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _IosCircleIconButton(
+                                          icon: CupertinoIcons.trash,
+                                          isDark: isDark,
+                                          isDestructive: true,
+                                          onPressed: () {
+                                            HapticFeedback.selectionClick();
+                                            sr.deletePersonalizationRule(rule.id);
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                GlassListTile(
+                                  title: Text(
+                                    'Add Naming Shortcut',
+                                    style: _IosTypography.body(isDark).copyWith(
+                                      color: c.accentBlue,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'e.g. Operating Systems -> OS',
+                                    style: _IosTypography.secondary(isDark),
+                                  ),
+                                  trailing: Icon(
+                                    CupertinoIcons.plus_circle_fill,
+                                    size: 20,
+                                    color: c.accentBlue,
+                                  ),
+                                  onTap: () => _openRuleDialog(context),
+                                ),
+                                if (sr.personalizationRules.isNotEmpty)
+                                  GlassListTile(
+                                    title: Text(
+                                      'Reset Learned Rules',
+                                      style: _IosTypography.body(isDark)
+                                          .copyWith(color: c.destructiveRed),
+                                    ),
+                                    onTap: () async {
+                                      HapticFeedback.selectionClick();
+                                      await sr.clearPersonalizationRules();
+                                      if (context.mounted) {
+                                        GlassToast.show(
+                                          context,
+                                          message: 'Cleared personalized rules',
+                                          type: GlassToastType.info,
+                                        );
+                                      }
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -377,6 +482,87 @@ class _RenamePreferencesScreenState extends State<_RenamePreferencesScreen> {
         );
       },
     );
+  }
+
+  Future<void> _openRuleDialog(
+    BuildContext context, {
+    PersonalizationRule? existing,
+  }) async {
+    final sr = widget.controller.smartRename;
+    final srcCtrl = TextEditingController(text: existing?.sourcePhrase ?? '');
+    final dstCtrl =
+        TextEditingController(text: existing?.preferredToken ?? '');
+    final isDark = widget.controller.isDarkMode;
+    final reduceTransparency = widget.controller.reduceTransparency;
+    final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
+
+    await GlassDialog.show<void>(
+      context: context,
+      quality: reduceTransparency ? GlassQuality.minimal : null,
+      settings: c.overlaySettings,
+      title: existing == null ? 'Add Naming Shortcut' : 'Edit Naming Shortcut',
+      content: Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GlassTextField(
+              controller: srcCtrl,
+              placeholder: 'Replace phrase (e.g. Operating Systems)',
+              surfaceStyle: GlassSurfaceStyle.solid,
+              color: c.inputFill,
+              textStyle: _IosTypography.body(isDark),
+              placeholderStyle: _IosTypography.secondary(isDark),
+            ),
+            const SizedBox(height: 10),
+            GlassTextField(
+              controller: dstCtrl,
+              placeholder: 'Preferred short token (e.g. OS)',
+              surfaceStyle: GlassSurfaceStyle.solid,
+              color: c.inputFill,
+              textStyle: _IosTypography.body(isDark),
+              placeholderStyle: _IosTypography.secondary(isDark),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        GlassDialogAction(
+          label: 'Cancel',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        GlassDialogAction(
+          label: 'Save',
+          isPrimary: true,
+          tintColor: c.accentBlue,
+          onPressed: () async {
+            final ok = existing == null
+                ? await sr.addManualPersonalizationRule(
+                    sourcePhrase: srcCtrl.text,
+                    preferredToken: dstCtrl.text,
+                  )
+                : await sr.updatePersonalizationRule(
+                    id: existing.id,
+                    sourcePhrase: srcCtrl.text,
+                    preferredToken: dstCtrl.text,
+                  );
+            if (!context.mounted) return;
+            Navigator.of(context).pop();
+            if (!ok) {
+              GlassToast.show(
+                context,
+                message: 'Use safe non-personal words (2+ chars)',
+                type: GlassToastType.warning,
+              );
+            }
+          },
+        ),
+      ],
+    ).whenComplete(() {
+      srcCtrl.dispose();
+      dstCtrl.dispose();
+    });
   }
 }
 

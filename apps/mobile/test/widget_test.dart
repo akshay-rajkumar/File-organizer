@@ -147,17 +147,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Allow File Access'), findsNothing);
+    expect(find.text('Files'), findsWidgets);
     expect(find.text('Organize'), findsWidgets);
+    expect(find.text('Rename'), findsWidgets);
     expect(find.text('Clean'), findsWidgets);
-    expect(find.text('History'), findsWidgets);
     expect(find.text('Swipe'), findsWidgets);
     expect(find.text('Rules & AI'), findsNothing);
+
+    // Switch to Organize tab via bottom GlassTabBar
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GlassTabBar),
+        matching: find.text('Organize'),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+
     expect(find.text('Downloads'), findsWidgets);
-    expect(find.text('Scan & Preview'), findsOneWidget);
+    expect(find.text('Preview Changes'), findsOneWidget);
 
     // Verify compact Organize header alignment, top-right AI glass pill + Settings icon
-    final organizeTitleBox = tester.getTopLeft(find.text('Organize').first);
-    final aiPillBox = tester.getTopLeft(find.text('AI'));
+    final organizeTitleFinder = find
+        .descendant(
+          of: find.byKey(const ValueKey('tab_organize')),
+          matching: find.text('Organize'),
+        )
+        .first;
+    final organizeTitleBox = tester.getTopLeft(organizeTitleFinder);
+    final organizeTitleCenter = tester.getCenter(organizeTitleFinder);
+    final aiPillFinder = find.text('AI');
+    final aiPillBox = tester.getTopLeft(aiPillFinder);
+    final aiPillCenter = tester.getCenter(aiPillFinder);
     final settingsBtn = find.descendant(
       of: find.byKey(const ValueKey('tab_organize')),
       matching: find.bySemanticsLabel('Settings'),
@@ -165,7 +185,7 @@ void main() {
     expect(settingsBtn, findsOneWidget);
     final settingsBtnBox = tester.getTopLeft(settingsBtn);
     expect(organizeTitleBox.dy, lessThan(40));
-    expect((aiPillBox.dy - organizeTitleBox.dy).abs(), lessThan(24));
+    expect((aiPillCenter.dy - organizeTitleCenter.dy).abs(), lessThan(18));
     expect(settingsBtnBox.dx, greaterThan(aiPillBox.dx));
 
     await tester.tap(find.text('AI'));
@@ -181,7 +201,7 @@ void main() {
     expect(find.text('Rules & AI'), findsNothing);
 
     // Verify Liquid Glass Archive pull-down menu
-    await tester.tap(find.text('Archive: Off'));
+    await tester.tap(find.text('Archive Options'));
     await tester.pumpAndSettle();
     expect(find.text('30d'), findsOneWidget);
     await tester.tap(find.text('30d'));
@@ -195,10 +215,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 3. Open Built-in Folder Browser sheet cleanly
-    final horizontalStrip = find.byWidgetPredicate(
-      (w) => w is ListView && w.scrollDirection == Axis.horizontal,
-    );
-    await tester.drag(horizontalStrip, const Offset(-180, 0));
+    await tester.ensureVisible(find.text('Browse...'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Browse...'));
     await tester.pump();
@@ -209,20 +226,21 @@ void main() {
     await tester.tap(find.text('Select This Folder'));
     await tester.pumpAndSettle();
 
-    // 4. Scan Downloads, Apply moves, verify media scan & Undo in History
+    // 4. Scan Downloads, Apply moves, verify media scan & Undo in Unified History
     await tester.runAsync(() => controller.scan());
     await tester.pumpAndSettle();
 
-    expect(find.text('PROPOSED (2)'), findsOneWidget);
-    final proposedBottom = tester.getBottomLeft(find.text('PROPOSED (2)')).dy;
+    expect(find.text('SUGGESTED CHANGES (2)'), findsOneWidget);
+    final proposedBottom =
+        tester.getBottomLeft(find.text('SUGGESTED CHANGES (2)')).dy;
     final firstRowTop = tester.getTopLeft(find.text('march_invoice.pdf')).dy;
     expect(firstRowTop - proposedBottom, lessThan(28));
     expect(find.text('Duplicate'), findsOneWidget);
-    expect(find.text('Apply Selected (2)'), findsOneWidget);
+    expect(find.text('Organize 2 Files'), findsOneWidget);
 
-    await tester.tap(find.text('Apply Selected (2)'));
+    await tester.tap(find.text('Organize 2 Files'));
     await tester.pumpAndSettle();
-    expect(find.text('Apply Selected Moves?'), findsOneWidget);
+    expect(find.text('Organize 2 Selected Files?'), findsOneWidget);
 
     await tester.runAsync(() => controller.executeSelected());
     await tester.tap(find.text('Cancel'));
@@ -239,23 +257,30 @@ void main() {
     );
     expect(mediaScannedPaths, isNotEmpty);
 
-    // Switch to History & Undo
-    await tester.tap(find.text('History').first);
+    // Open Activity History via top app-bar clock button & Undo
+    final historyHeaderBtn = find.descendant(
+      of: find.byKey(const ValueKey('tab_organize')),
+      matching: find.bySemanticsLabel('History'),
+    );
+    await tester.tap(historyHeaderBtn);
     await tester.pumpAndSettle();
-    expect(find.text('Undo Last Batch'), findsOneWidget);
+    expect(find.text('Activity History'), findsOneWidget);
+    expect(find.text('Undo'), findsWidgets);
     await tester.runAsync(() => controller.undoLast());
     await tester.pumpAndSettle();
     expect(
       File(p.join(downloadsDir.path, 'march_invoice.pdf')).existsSync(),
       isTrue,
     );
+    await tester.tap(find.bySemanticsLabel('Back'));
+    await tester.pumpAndSettle();
 
     // 5. Settings: Open via top-right Settings icon, verify HTTPS enforcement, KeyStore isolation, Reduce Transparency & Light Mode
-    final historySettingsBtn = find.descendant(
-      of: find.byKey(const ValueKey('tab_history')),
+    final organizeSettingsBtn = find.descendant(
+      of: find.byKey(const ValueKey('tab_organize')),
       matching: find.bySemanticsLabel('Settings'),
     );
-    await tester.tap(historySettingsBtn);
+    await tester.tap(organizeSettingsBtn);
     await tester.pumpAndSettle();
     expect(find.text('Rules & AI'), findsWidgets);
 
@@ -449,7 +474,7 @@ void main() {
     expect(find.text('QUICK CLEANUP'), findsOneWidget);
     expect(find.text('Junk & Empty Folders'), findsOneWidget);
     expect(find.text('Duplicate Files'), findsOneWidget);
-    expect(find.text('WhatsApp & App Media'), findsOneWidget);
+    expect(find.text('App Media'), findsOneWidget);
 
     // Trigger system app cache shortcut (scroll into view under SYSTEM UTILITIES)
     final cleanScrollable = find.descendant(
@@ -457,7 +482,7 @@ void main() {
       matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
-      find.text('Review App Caches'),
+      find.text('App Cache Settings'),
       200,
       scrollable: cleanScrollable,
     );
@@ -465,7 +490,7 @@ void main() {
     expect(find.text('PHOTOS & MEDIA'), findsOneWidget);
     expect(find.text('FILES & INSTALLERS'), findsOneWidget);
     expect(find.text('SYSTEM UTILITIES'), findsOneWidget);
-    expect(find.text('Review App Caches'), findsOneWidget);
+    expect(find.text('App Cache Settings'), findsOneWidget);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(openedStorageSettings, isTrue);
@@ -630,9 +655,17 @@ void main() {
     await tester.pumpWidget(OrdoMobileApp(controller: controller));
     await tester.pumpAndSettle();
 
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GlassTabBar),
+        matching: find.text('Organize'),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+
     await tester.runAsync(() => controller.scan());
     await tester.pumpAndSettle();
-    expect(find.text('PROPOSED (2)'), findsOneWidget);
+    expect(find.text('SUGGESTED CHANGES (2)'), findsOneWidget);
 
     // Open three-dot menu on first row and check Details + Delete
     final moreButtons = find.byIcon(CupertinoIcons.ellipsis);
@@ -692,7 +725,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
 
-    expect(find.text('PROPOSED (1)'), findsOneWidget);
+    expect(find.text('SUGGESTED CHANGES (1)'), findsOneWidget);
     expect(find.text('Delete File'), findsNothing);
     expect(samplePdf.existsSync() && otherZip.existsSync(), isFalse);
     expect(deletedMediaPaths, isNotEmpty);
@@ -960,7 +993,7 @@ void main() {
     // 3. Visual Folder Space Analyzer -> Breadcrumb drilldown -> Recent (7d) -> Light Mode + Reduce Transparency
     await tester.drag(cleanScrollable, const Offset(0, 600));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore Folder Space'));
+    await tester.tap(find.text('Storage Breakdown'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     for (var i = 0;
@@ -1176,8 +1209,8 @@ void main() {
     await tester.runAsync(() => controller.cleaner.startScan());
     await tester.pumpAndSettle();
 
-    // 1. Open WhatsApp & App Media -> verify multi-app selector pills + video duration badge + docs Open With
-    await tester.tap(find.text('WhatsApp & App Media'));
+    // 1. Open App Media -> verify multi-app selector pills + video duration badge + docs Open With
+    await tester.tap(find.text('App Media'));
     await tester.pumpAndSettle();
 
     expect(find.text('WhatsApp (3)'), findsOneWidget);
@@ -1490,7 +1523,7 @@ void main() {
 
     // 1. Similar & Blurry Photos: cluster ★ Best badge, Keep Best, Select Rest -> Delete, Blurry sensitivity pills
     await tester.scrollUntilVisible(
-      find.text('Review App Caches'),
+      find.text('App Cache Settings'),
       200,
       scrollable: cleanScrollable,
     );
@@ -1565,7 +1598,7 @@ void main() {
 
     // 2. Compress Media: pick Heavy Video -> Replace Original amber warning -> Compress via HUD
     await tester.scrollUntilVisible(
-      find.text('Review App Caches'),
+      find.text('App Cache Settings'),
       200,
       scrollable: cleanScrollable,
     );
@@ -1733,7 +1766,7 @@ void main() {
       matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
-      find.text('Review App Caches'),
+      find.text('App Cache Settings'),
       200,
       scrollable: cleanScrollable,
     );
@@ -1924,6 +1957,7 @@ void main() {
     await tester.runAsync(() => controller.handleAppResumed());
     await tester.pumpAndSettle();
 
+    expect(find.text('Files'), findsWidgets);
     expect(find.text('Organize'), findsWidgets);
     // Simulate OS memory pressure trim cleanly
     controller.handleMemoryPressure();

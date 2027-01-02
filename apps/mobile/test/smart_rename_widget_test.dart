@@ -187,28 +187,42 @@ void main() {
       await tester.pumpWidget(OrdoMobileApp(controller: controller));
       await tester.pumpAndSettle();
 
-      // Discovery banner should appear for Document (1).txt and Scan_04.pdf (not Acme_Invoice_2026-03-14.pdf).
-      expect(find.textContaining('2 files could use better names'), findsOneWidget);
+      // Switch to dedicated Rename tab and trigger Find Unnamed Files.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassTabBar),
+          matching: find.text('Rename'),
+        ).first,
+      );
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Review'));
+      expect(
+        find.text('Give your files meaningful names automatically.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Find Unnamed Files'));
       for (var step = 0; step < 30; step++) {
         await tester.pump(const Duration(milliseconds: 40));
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
-        if (!controller.smartRename.isAnalyzingBatch &&
+        if (!controller.smartRename.isScanningDiscovery &&
+            !controller.smartRename.isAnalyzingBatch &&
             controller.smartRename.reviewSuggestions.length >= 2) {
           break;
         }
       }
       await tester.pumpAndSettle();
 
-      expect(find.text('Smart Rename'), findsOneWidget);
-      expect(find.textContaining('Flipkart_Invoice_2026-03-14.pdf'), findsOneWidget);
-      expect(find.textContaining('DBMS_Notes_2026-03-14.txt'), findsOneWidget);
+      expect(find.text('Smart Rename'), findsWidgets);
+      expect(find.text('Recommended'), findsWidgets);
+      expect(find.text('Needs Review'), findsOneWidget);
+      expect(find.text('Unsure'), findsOneWidget);
+      expect(find.textContaining('Flipkart_Invoice_2026-03-14'), findsOneWidget);
+      expect(find.textContaining('DBMS_Unit_1_Notes_2026-03-14'), findsOneWidget);
 
-      // Rename Selected
-      await tester.tap(find.textContaining('Rename Selected'));
+      // Rename via bottom primary CTA
+      await tester.tap(find.text('Rename 2 Files'));
       await tester.pumpAndSettle();
       expect(find.text('Rename 2 Files?'), findsOneWidget);
 
@@ -240,7 +254,7 @@ void main() {
       final renamedInvoice =
           File(p.join(downloadsDir.path, 'Flipkart_Invoice_2026-03-14.pdf'));
       final renamedNotes =
-          File(p.join(downloadsDir.path, 'DBMS_Notes_2026-03-14.txt'));
+          File(p.join(downloadsDir.path, 'DBMS_Unit_1_Notes_2026-03-14.txt'));
       expect(renamedInvoice.existsSync(), isTrue);
       expect(renamedNotes.existsSync(), isTrue);
       expect(

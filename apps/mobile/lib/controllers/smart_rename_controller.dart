@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:ordo_android/ordo_android.dart';
 import 'package:ordo_core/ordo_core.dart';
 
+enum SmartRenameReviewDecision { accepted, keptOriginal, skipped }
+
 class SmartRenameController extends ChangeNotifier {
   SmartRenameController({
     required AndroidStoragePaths storagePaths,
@@ -51,6 +53,7 @@ class SmartRenameController extends ChangeNotifier {
   static const int _maxCachedSuggestions = 160;
 
   RenamePreferences _preferences = const RenamePreferences();
+  PersonalizationStore _personalizationStore = PersonalizationStore();
   final LinkedHashMap<String, SmartRenameSuggestion> _suggestionCache =
       LinkedHashMap();
   final Set<String> _dismissedDiscoverySignatures = {};
@@ -66,6 +69,8 @@ class SmartRenameController extends ChangeNotifier {
   List<SmartRenameSuggestion> _reviewSuggestions = const [];
   final Set<String> _reviewSelectedPaths = {};
   final Map<String, String> _customEditedNames = {};
+  final Map<String, SmartRenameReviewDecision> _reviewDecisions = {};
+  final List<SmartRenameSuggestion> _recentSuggestions = [];
   ConfidenceLevel? _confidenceFilter;
   bool _isAnalyzingBatch = false;
   int _analysisDone = 0;
@@ -79,12 +84,17 @@ class SmartRenameController extends ChangeNotifier {
   String? _lastError;
 
   RenamePreferences get preferences => _preferences;
+  bool get personalizationEnabled => _personalizationStore.enabled;
+  List<PersonalizationRule> get personalizationRules =>
+      _personalizationStore.rules;
   DiscoveryScanResult? get discoveryResult => _discoveryResult;
   bool get isScanningDiscovery => _isScanningDiscovery;
   List<RenameBatchRecord> get historyBatches => _historyBatches;
   List<RenameBatchRecord> get recoveredBatches => _recoveredBatches;
 
   List<SmartRenameSuggestion> get reviewSuggestions => _reviewSuggestions;
+  List<SmartRenameSuggestion> get recentSuggestions =>
+      List.unmodifiable(_recentSuggestions);
   Set<String> get reviewSelectedPaths => Set.unmodifiable(_reviewSelectedPaths);
   ConfidenceLevel? get confidenceFilter => _confidenceFilter;
   bool get isAnalyzingBatch => _isAnalyzingBatch;
@@ -92,6 +102,40 @@ class SmartRenameController extends ChangeNotifier {
   int get analysisTotal => _analysisTotal;
   bool get isExecuting => _isExecuting;
   String? get lastError => _lastError;
+
+  SmartRenameReviewDecision? decisionFor(String path) => _reviewDecisions[path];
+  bool isManuallyEdited(String path) => _customEditedNames.containsKey(path);
+
+  int get reviewAcceptedCount => _reviewSuggestions
+      .where(
+        (s) =>
+            s.isSupported &&
+            _reviewSelectedPaths.contains(s.sourcePath) &&
+            !_customEditedNames.containsKey(s.sourcePath),
+      )
+      .length;
+
+  int get reviewEditedCount => _reviewSuggestions
+      .where(
+        (s) =>
+            s.isSupported &&
+            _reviewSelectedPaths.contains(s.sourcePath) &&
+            _customEditedNames.containsKey(s.sourcePath),
+      )
+      .length;
+
+  int get reviewKeptOriginalCount => _reviewSuggestions
+      .where((s) => !_reviewSelectedPaths.contains(s.sourcePath))
+      .length;
+
+  int get reviewNeedsAttentionCount => _reviewSuggestions
+      .where(
+        (s) =>
+            s.isSupported &&
+            s.confidenceLevel != ConfidenceLevel.high &&
+            _reviewDecisions[s.sourcePath] == null,
+      )
+      .length;
 
   bool get showDiscoveryBanner {
     final res = _discoveryResult;
@@ -123,6 +167,7 @@ class SmartRenameController extends ChangeNotifier {
       safeRenamePort: _safeRenamePort,
       historyRepository: _historyRepository,
       catalog: _catalog,
+      personalizationStore: _personalizationStore,
     );
   }
 
@@ -137,6 +182,7 @@ class SmartRenameController extends ChangeNotifier {
       _loadPreferences(),
       _loadDismissedDiscovery(),
       _loadOptionalCustomRules(),
+      _loadPersonalization(),
     ]);
 
     _recoveredBatches = await _historyRepository.recoverUnfinishedBatches();
@@ -171,6 +217,76 @@ class SmartRenameController extends ChangeNotifier {
     } catch (_) {
       // Keep defaults on malformed file.
     }
+  }
+
+  Future<void> _loadPersonalization() async {
+    try {
+      _personalizationStore = await PersonalizationStore.loadFromFile(
+        _paths.personalizationRulesFilePath,
+      );
+      _pipeline = _buildPipeline();
+    } catch (_) {
+      _personalizationStore = PersonalizationStore();
+    }
+  }
+
+  Future<void> _savePersonalization() async {
+    try {
+      await _personalizationStore.saveToFile(_paths.personalizationRulesFilePath);
+    } catch (_) {}
+  }
+
+  Future<void> setPersonalizationEnabled(bool value) async {
+    _personalizationStore.enabled = value;
+    _suggestionCache.clear();
+    notifyListeners();
+    await _savePersonalization();
+  }
+
+  Future<bool> addManualPersonalizationRule({
+    required String sourcePhrase,
+    required String preferredToken,
+  }) async {
+    final added = _personalizationStore.addOrUpdateManualRule(
+      sourcePhrase: sourcePhrase,
+      preferredToken: preferredToken,
+    );
+    if (!added) return false;
+    _suggestionCache.clear();
+    notifyListeners();
+    await _savePersonalization();
+    return true;
+  }
+
+  Future<bool> updatePersonalizationRule({
+    required String id,
+    required String sourcePhrase,
+    required String preferredToken,
+  }) async {
+    final ok = _personalizationStore.updateRuleById(
+      id: id,
+      sourcePhrase: sourcePhrase,
+      preferredToken: preferredToken,
+    );
+    if (!ok) return false;
+    _suggestionCache.clear();
+    notifyListeners();
+    await _savePersonalization();
+    return true;
+  }
+
+  Future<void> deletePersonalizationRule(String id) async {
+    _personalizationStore.removeRuleById(id);
+    _suggestionCache.clear();
+    notifyListeners();
+    await _savePersonalization();
+  }
+
+  Future<void> clearPersonalizationRules() async {
+    _personalizationStore.clearAll();
+    _suggestionCache.clear();
+    notifyListeners();
+    await _savePersonalization();
   }
 
   Future<void> updatePreferences(RenamePreferences next) async {
@@ -303,6 +419,7 @@ class SmartRenameController extends ChangeNotifier {
     _reviewSuggestions = const [];
     _reviewSelectedPaths.clear();
     _customEditedNames.clear();
+    _reviewDecisions.clear();
     _analysisDone = 0;
     _analysisTotal = paths.length;
     notifyListeners();
@@ -375,12 +492,14 @@ class SmartRenameController extends ChangeNotifier {
           final isMeaningfullyDifferent = suggestion.recommendedFileName
                   .toLowerCase() !=
               suggestion.originalFileName.toLowerCase();
+          // Never auto-select Needs Review (Medium) or Unsure (Low) items by default.
           final shouldAutoSelect = preselectedPaths != null
               ? preselectedPaths.contains(filePath)
               : (isMeaningfullyDifferent &&
-                  suggestion.confidenceLevel != ConfidenceLevel.low);
+                  suggestion.confidenceLevel == ConfidenceLevel.high);
           if (shouldAutoSelect) {
             _reviewSelectedPaths.add(filePath);
+            _reviewDecisions[filePath] = SmartRenameReviewDecision.accepted;
           }
         }
 
@@ -400,8 +519,32 @@ class SmartRenameController extends ChangeNotifier {
     if (gen == _analysisGeneration) {
       _reviewSuggestions = List<SmartRenameSuggestion>.from(results);
       _isAnalyzingBatch = false;
+      for (final s in _reviewSuggestions.where((e) => e.isSupported).take(20)) {
+        _recentSuggestions.removeWhere((r) => r.sourcePath == s.sourcePath);
+        _recentSuggestions.insert(0, s);
+      }
+      if (_recentSuggestions.length > 24) {
+        _recentSuggestions.removeRange(24, _recentSuggestions.length);
+      }
       notifyListeners();
     }
+  }
+
+  /// Finds all supported files directly inside [folderPath] and opens batch analysis.
+  Future<List<String>> collectSupportedFilesInFolder(String folderPath) async {
+    final dir = Directory(folderPath);
+    if (!await dir.exists()) return const [];
+    final paths = <String>[];
+    await for (final entity in dir.list(recursive: false, followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (name.startsWith('.')) continue;
+      if (SmartRenameRuleCatalog.isSupportedExtension(p.extension(name))) {
+        paths.add(entity.path);
+      }
+    }
+    paths.sort();
+    return paths;
   }
 
   void cancelBatchAnalysis() {
@@ -419,9 +562,43 @@ class SmartRenameController extends ChangeNotifier {
   void toggleReviewSelection(String sourcePath, bool selected) {
     if (selected) {
       _reviewSelectedPaths.add(sourcePath);
+      _reviewDecisions[sourcePath] = SmartRenameReviewDecision.accepted;
     } else {
       _reviewSelectedPaths.remove(sourcePath);
+      _reviewDecisions[sourcePath] = SmartRenameReviewDecision.keptOriginal;
     }
+    notifyListeners();
+  }
+
+  void acceptInReview(
+    SmartRenameSuggestion suggestion, {
+    String? customBaseOrFullName,
+  }) {
+    if (!suggestion.isSupported) return;
+    if (customBaseOrFullName != null &&
+        customBaseOrFullName.trim().isNotEmpty) {
+      final sanitized = const FilenameSanitizer().buildFullFileName(
+        baseName: customBaseOrFullName,
+        originalExtension: suggestion.extension,
+        maxBaseLength: 100,
+        separator: _preferences.separator,
+      );
+      if (sanitized.toLowerCase() !=
+          suggestion.recommendedFileName.toLowerCase()) {
+        _customEditedNames[suggestion.sourcePath] = sanitized;
+      } else {
+        _customEditedNames.remove(suggestion.sourcePath);
+      }
+    }
+    _reviewSelectedPaths.add(suggestion.sourcePath);
+    _reviewDecisions[suggestion.sourcePath] = SmartRenameReviewDecision.accepted;
+    notifyListeners();
+  }
+
+  void keepOriginalInReview(SmartRenameSuggestion suggestion) {
+    _reviewSelectedPaths.remove(suggestion.sourcePath);
+    _reviewDecisions[suggestion.sourcePath] =
+        SmartRenameReviewDecision.keptOriginal;
     notifyListeners();
   }
 
@@ -433,12 +610,16 @@ class SmartRenameController extends ChangeNotifier {
         continue;
       }
       _reviewSelectedPaths.add(s.sourcePath);
+      _reviewDecisions[s.sourcePath] = SmartRenameReviewDecision.accepted;
     }
     notifyListeners();
   }
 
   void deselectAllReview() {
     _reviewSelectedPaths.clear();
+    for (final s in _reviewSuggestions) {
+      _reviewDecisions[s.sourcePath] = SmartRenameReviewDecision.keptOriginal;
+    }
     notifyListeners();
   }
 
@@ -455,6 +636,7 @@ class SmartRenameController extends ChangeNotifier {
     );
     _customEditedNames[suggestion.sourcePath] = sanitized;
     _reviewSelectedPaths.add(suggestion.sourcePath);
+    _reviewDecisions[suggestion.sourcePath] = SmartRenameReviewDecision.accepted;
     notifyListeners();
   }
 
@@ -491,6 +673,19 @@ class SmartRenameController extends ChangeNotifier {
       );
 
       await _postExecutionSync(batch);
+      if (batch.completedCount > 0 && _personalizationStore.enabled) {
+        final chosenBase = _stripExtension(finalFullName, suggestion.extension);
+        if (chosenBase.toLowerCase() !=
+            suggestion.recommendedBaseName.toLowerCase()) {
+          final learned = _personalizationStore.recordConfirmedEdit(
+            suggestedBaseName: suggestion.recommendedBaseName,
+            userChosenBaseName: chosenBase,
+          );
+          if (learned) {
+            unawaited(_savePersonalization());
+          }
+        }
+      }
       return batch;
     } catch (e) {
       _lastError = 'Rename failed: $e';
@@ -530,12 +725,41 @@ class SmartRenameController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final editedSnapshot = <String, ({String suggested, String chosen})>{
+        for (final s in _reviewSuggestions)
+          if (_customEditedNames.containsKey(s.sourcePath))
+            s.sourcePath: (
+              suggested: s.recommendedBaseName,
+              chosen: _stripExtension(
+                _customEditedNames[s.sourcePath]!,
+                s.extension,
+              ),
+            ),
+      };
       final batch = await _pipeline.executeBatch(
         targetDirectory: targetDirectory,
         items: items,
         onProgress: onProgress,
         isCancelled: () => _cancelExecution,
       );
+      if (batch.completedCount > 0 && _personalizationStore.enabled) {
+        var anyLearned = false;
+        for (final op in batch.operations) {
+          if (op.status != RenameOperationStatus.completed) continue;
+          final pair = editedSnapshot[op.originalPath];
+          if (pair != null &&
+              pair.chosen.toLowerCase() != pair.suggested.toLowerCase()) {
+            anyLearned = _personalizationStore.recordConfirmedEdit(
+                  suggestedBaseName: pair.suggested,
+                  userChosenBaseName: pair.chosen,
+                ) ||
+                anyLearned;
+          }
+        }
+        if (anyLearned) {
+          unawaited(_savePersonalization());
+        }
+      }
       await _postExecutionSync(batch);
       return batch;
     } catch (e) {
@@ -671,7 +895,17 @@ class SmartRenameController extends ChangeNotifier {
     return names;
   }
 
+  String _stripExtension(String fullName, String ext) {
+    if (ext.isNotEmpty && fullName.toLowerCase().endsWith(ext.toLowerCase())) {
+      return fullName.substring(0, fullName.length - ext.length);
+    }
+    return fullName;
+  }
+
   String previewExample() {
-    return FilenameGenerationService().buildPreferencesPreview(_preferences);
+    return FilenameGenerationService().buildPreferencesPreview(
+      _preferences,
+      personalizationStore: _personalizationStore,
+    );
   }
 }

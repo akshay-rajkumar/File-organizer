@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
@@ -215,6 +216,163 @@ internal class StorageOperations(private val context: Context) {
             "availableBytes" to availableBytes,
             "usedBytes" to usedBytes,
         )
+    }
+
+    /**
+     * Enumerates accessible, currently mounted storage volumes (Internal storage,
+     * SD card, and USB OTG drives when mounted and readable). Never emits phantom
+     * or inaccessible volumes.
+     */
+    fun getStorageVolumes(): List<Map<String, Any>> {
+        val volumes = mutableListOf<Map<String, Any>>()
+        val seenPaths = mutableSetOf<String>()
+        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+
+        if (sm != null) {
+            for (vol in sm.storageVolumes) {
+                if (vol.state != Environment.MEDIA_MOUNTED) continue
+                val volDir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    vol.directory
+                } else if (vol.isPrimary) {
+                    Environment.getExternalStorageDirectory()
+                } else {
+                    resolveLegacyVolumeDir(vol.uuid)
+                }
+                if (volDir == null || !volDir.exists() || !volDir.isDirectory || !volDir.canRead()) {
+                    continue
+                }
+                val canonical = try {
+                    volDir.canonicalPath
+                } catch (_: Throwable) {
+                    volDir.absolutePath
+                }
+                if (!seenPaths.add(canonical)) continue
+
+                try {
+                    val stat = StatFs(canonical)
+                    val total = stat.totalBytes.coerceAtLeast(0L)
+                    val avail = stat.availableBytes.coerceAtLeast(0L)
+                    val used = (total - avail).coerceAtLeast(0L)
+                    if (total <= 0L) continue
+
+                    val desc = vol.getDescription(context)?.trim().orEmpty()
+                    val isRemovable = vol.isRemovable
+                    val isUsb = isRemovable &&
+                        (desc.contains("usb", ignoreCase = true) ||
+                            canonical.lowercase().contains("usb"))
+                    val kind = when {
+                        vol.isPrimary || !isRemovable -> "internal"
+                        isUsb -> "usb"
+                        else -> "sd"
+                    }
+                    val label = when {
+                        kind == "internal" -> "Internal Storage"
+                        desc.isNotEmpty() -> desc
+                        kind == "usb" -> "USB Storage"
+                        else -> "SD Card"
+                    }
+                    volumes.add(
+                        mapOf(
+                            "id" to canonical,
+                            "label" to label,
+                            "kind" to kind,
+                            "path" to canonical,
+                            "isRemovable" to isRemovable,
+                            "totalBytes" to total,
+                            "availableBytes" to avail,
+                            "usedBytes" to used,
+                        ),
+                    )
+                } catch (_: Throwable) {
+                    // Skip unreadable StatFs mountpoints safely.
+                }
+            }
+        }
+
+        if (volumes.isEmpty()) {
+            val fallback = Environment.getExternalStorageDirectory() ?: File("/storage/emulated/0")
+            if (fallback.exists() && fallback.canRead()) {
+                val stats = getStorageStats()
+                volumes.add(
+                    mapOf(
+                        "id" to fallback.absolutePath,
+                        "label" to "Internal Storage",
+                        "kind" to "internal",
+                        "path" to fallback.absolutePath,
+                        "isRemovable" to false,
+                        "totalBytes" to (stats["totalBytes"] ?: 0L),
+                        "availableBytes" to (stats["availableBytes"] ?: 0L),
+                        "usedBytes" to (stats["usedBytes"] ?: 0L),
+                    ),
+                )
+            }
+        }
+        return volumes
+    }
+
+    private fun resolveLegacyVolumeDir(uuid: String?): File? {
+        if (uuid.isNullOrBlank()) return null
+        val candidate = File("/storage/$uuid")
+        if (candidate.exists() && candidate.isDirectory && candidate.canRead()) {
+            return candidate
+        }
+        val appExtDirs = context.getExternalFilesDirs(null)
+        for (ext in appExtDirs) {
+            if (ext == null) continue
+            val path = ext.absolutePath
+            val marker = "/Android/"
+            val idx = path.indexOf(marker)
+            if (idx > 0) {
+                val root = File(path.substring(0, idx))
+                if (root.absolutePath.contains(uuid, ignoreCase = true) && root.canRead()) {
+                    return root
+                }
+            }
+        }
+        return null
+    }
+
+    fun shareFiles(paths: List<String>): OpenFileOutcome {
+        val existing = paths.map { File(it) }.filter { it.exists() && it.isFile }
+        if (existing.isEmpty()) {
+            return OpenFileOutcome.Error("FILE_NOT_FOUND", "No shareable files found.")
+        }
+        val authority = "${context.packageName}.fileprovider"
+        val uris = ArrayList<Uri>(existing.size)
+        for (f in existing) {
+            try {
+                uris.add(FileProvider.getUriForFile(context, authority, f))
+            } catch (_: Throwable) {}
+        }
+        if (uris.isEmpty()) {
+            return OpenFileOutcome.Error("URI_UNSUPPORTED", "Cannot share selected file path.")
+        }
+
+        val intent = if (uris.size == 1) {
+            val mime = inferMimeType(existing.first().name) ?: "*/*"
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        val chooser = Intent.createChooser(intent, "Share files").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(chooser)
+            OpenFileOutcome.Opened
+        } catch (_: ActivityNotFoundException) {
+            OpenFileOutcome.Error("NO_APP_FOUND", "No app available to share files.")
+        } catch (e: Exception) {
+            OpenFileOutcome.Error("SHARE_FAILED", e.message ?: "Could not share files.")
+        }
     }
 
     fun buildSystemStorageSettingsIntents(): List<Intent> {

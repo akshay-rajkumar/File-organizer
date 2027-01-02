@@ -84,6 +84,101 @@ class VideoThumbnailResult {
   }
 }
 
+class StorageVolumeEntry {
+  const StorageVolumeEntry({
+    required this.id,
+    required this.label,
+    required this.kind,
+    required this.path,
+    required this.isRemovable,
+    required this.totalBytes,
+    required this.availableBytes,
+    required this.usedBytes,
+  });
+
+  final String id;
+  final String label;
+  final String kind; // internal | sd | usb
+  final String path;
+  final bool isRemovable;
+  final int totalBytes;
+  final int availableBytes;
+  final int usedBytes;
+
+  factory StorageVolumeEntry.fromMap(Map<dynamic, dynamic> map) {
+    final total = (map['totalBytes'] as num?)?.toInt() ?? 0;
+    final avail = (map['availableBytes'] as num?)?.toInt() ?? 0;
+    final used = (map['usedBytes'] as num?)?.toInt() ??
+        (total - avail).clamp(0, total);
+    return StorageVolumeEntry(
+      id: (map['id'] as String?) ?? '',
+      label: (map['label'] as String?) ?? 'Storage',
+      kind: (map['kind'] as String?) ?? 'internal',
+      path: (map['path'] as String?) ?? '/storage/emulated/0',
+      isRemovable: (map['isRemovable'] as bool?) ?? false,
+      totalBytes: total,
+      availableBytes: avail,
+      usedBytes: used,
+    );
+  }
+}
+
+class PdfDocumentInfo {
+  const PdfDocumentInfo({
+    required this.ok,
+    required this.pageCount,
+    required this.firstPageAspectRatio,
+    required this.isEncrypted,
+    this.error,
+  });
+
+  final bool ok;
+  final int pageCount;
+  final double firstPageAspectRatio;
+  final bool isEncrypted;
+  final String? error;
+
+  factory PdfDocumentInfo.fromMap(Map<dynamic, dynamic> map) {
+    return PdfDocumentInfo(
+      ok: (map['ok'] as bool?) ?? false,
+      pageCount: (map['pageCount'] as num?)?.toInt() ?? 0,
+      firstPageAspectRatio:
+          (map['firstPageAspectRatio'] as num?)?.toDouble() ?? 0.75,
+      isEncrypted: (map['isEncrypted'] as bool?) ?? false,
+      error: map['error'] as String?,
+    );
+  }
+}
+
+class AudioPlaybackState {
+  const AudioPlaybackState({
+    required this.ok,
+    required this.durationMs,
+    required this.positionMs,
+    required this.isPlaying,
+    this.completed = false,
+    this.error,
+  });
+
+  final bool ok;
+  final int durationMs;
+  final int positionMs;
+  final bool isPlaying;
+  final bool completed;
+  final String? error;
+
+  factory AudioPlaybackState.fromMap(Map<dynamic, dynamic> map) {
+    return AudioPlaybackState(
+      ok: (map['ok'] as bool?) ?? false,
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+      positionMs: (map['positionMs'] as num?)?.toInt() ?? 0,
+      isPlaying: (map['isPlaying'] as bool?) ?? false,
+      completed: (map['completed'] as bool?) ?? false,
+      error: map['error'] as String?,
+    );
+  }
+}
+
 class OpenFileResult {
   const OpenFileResult({required this.opened, this.errorMessage});
 
@@ -499,6 +594,17 @@ class AndroidStorageBridge {
       _ => ExtractionSource.filenameOnly,
     };
 
+    final rawLayoutBlocks = raw['layoutBlocks'] as List<dynamic>? ?? const [];
+    final layoutBlocks = <LayoutBlock>[
+      for (final item in rawLayoutBlocks)
+        if (item is Map<dynamic, dynamic>) LayoutBlock.fromMap(item),
+    ];
+    final rawMeta = raw['metadataFields'] as Map<dynamic, dynamic>? ?? const {};
+    final metadataFields = <String, String>{
+      for (final entry in rawMeta.entries)
+        if (entry.value != null) entry.key.toString(): entry.value.toString(),
+    };
+
     return ExtractedContent(
       sourcePath: (raw['sourcePath'] as String?) ?? sourcePath,
       fileName: (raw['fileName'] as String?) ?? sourcePath.split('/').last,
@@ -520,6 +626,17 @@ class AndroidStorageBridge {
       ocrBlocks: (raw['ocrBlocks'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
+      layoutBlocks: layoutBlocks,
+      secondaryTextBlocks:
+          (raw['secondaryTextBlocks'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
+      metadataFields: metadataFields,
+      extractionStagesRun:
+          (raw['extractionStagesRun'] as List<dynamic>? ?? const ['stage1'])
+              .map((e) => e.toString())
+              .toList(),
+      processingMs: (raw['processingMs'] as num?)?.toInt() ?? 0,
       pageCount: (raw['pageCount'] as num?)?.toInt() ?? 0,
       isTruncated: (raw['isTruncated'] as bool?) ?? false,
       isEncrypted: (raw['isEncrypted'] as bool?) ?? false,
@@ -577,5 +694,163 @@ class AndroidStorageBridge {
       errorMessage: raw['errorMessage'] as String?,
       fileSizeBytes: (raw['fileSizeBytes'] as num?)?.toInt(),
     );
+  }
+
+  Future<List<StorageVolumeEntry>> getStorageVolumes() async {
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>('getStorageVolumes');
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(StorageVolumeEntry.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<OpenFileResult> shareFiles(List<String> paths) async {
+    if (paths.isEmpty) {
+      return const OpenFileResult(opened: false, errorMessage: 'No files selected.');
+    }
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'shareFiles',
+        {'paths': paths},
+      );
+      return OpenFileResult(opened: ok ?? true);
+    } on PlatformException catch (e) {
+      return OpenFileResult(
+        opened: false,
+        errorMessage: e.message ?? 'Could not share selected files.',
+      );
+    }
+  }
+
+  Future<PdfDocumentInfo> getPdfInfo(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getPdfInfo',
+        {'path': path},
+      );
+      if (raw == null) {
+        return const PdfDocumentInfo(
+          ok: false,
+          pageCount: 0,
+          firstPageAspectRatio: 0.75,
+          isEncrypted: false,
+          error: 'Could not read PDF metadata.',
+        );
+      }
+      return PdfDocumentInfo.fromMap(raw);
+    } catch (e) {
+      return PdfDocumentInfo(
+        ok: false,
+        pageCount: 0,
+        firstPageAspectRatio: 0.75,
+        isEncrypted: false,
+        error: 'Unable to open PDF: $e',
+      );
+    }
+  }
+
+  Future<String?> renderPdfPage({
+    required String path,
+    required int pageIndex,
+    int maxWidthPx = 1080,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'renderPdfPage',
+        {
+          'path': path,
+          'pageIndex': pageIndex,
+          'maxWidthPx': maxWidthPx,
+        },
+      );
+      return raw?['imagePath'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<AudioPlaybackState> prepareAudio(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'prepareAudio',
+        {'path': path},
+      );
+      if (raw == null) {
+        return const AudioPlaybackState(
+          ok: false,
+          durationMs: 0,
+          positionMs: 0,
+          isPlaying: false,
+          error: 'Empty audio response.',
+        );
+      }
+      return AudioPlaybackState.fromMap(raw);
+    } catch (e) {
+      return AudioPlaybackState(
+        ok: false,
+        durationMs: 0,
+        positionMs: 0,
+        isPlaying: false,
+        error: e.toString(),
+      );
+    }
+  }
+
+  Future<AudioPlaybackState> playAudio() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('playAudio');
+      return raw != null
+          ? AudioPlaybackState.fromMap(raw)
+          : const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    } catch (_) {
+      return const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    }
+  }
+
+  Future<AudioPlaybackState> pauseAudio() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('pauseAudio');
+      return raw != null
+          ? AudioPlaybackState.fromMap(raw)
+          : const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    } catch (_) {
+      return const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    }
+  }
+
+  Future<AudioPlaybackState> seekAudio(int positionMs) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'seekAudio',
+        {'positionMs': positionMs},
+      );
+      return raw != null
+          ? AudioPlaybackState.fromMap(raw)
+          : const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    } catch (_) {
+      return const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    }
+  }
+
+  Future<AudioPlaybackState> getAudioState() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('getAudioState');
+      return raw != null
+          ? AudioPlaybackState.fromMap(raw)
+          : const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    } catch (_) {
+      return const AudioPlaybackState(ok: false, durationMs: 0, positionMs: 0, isPlaying: false);
+    }
+  }
+
+  Future<void> stopAudio() async {
+    try {
+      await _channel.invokeMethod<bool>('stopAudio');
+    } catch (_) {}
   }
 }

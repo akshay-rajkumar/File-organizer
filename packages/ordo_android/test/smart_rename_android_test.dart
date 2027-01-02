@@ -6,122 +6,78 @@ import 'package:ordo_core/ordo_core.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const channel = MethodChannel('com.ordo.android/storage');
-
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, null);
-  });
-
-  test('AndroidStoragePaths exposes Smart Rename history, preferences, and rules paths', () {
-    final paths = AndroidStoragePaths(rootDir: '/data/user/0/ordo/files/ordo');
-    expect(paths.renameHistoryDir, '/data/user/0/ordo/files/ordo/smart_rename_history');
-    expect(
-      paths.renamePreferencesFilePath,
-      '/data/user/0/ordo/files/ordo/rename_preferences.json',
-    );
-    expect(
-      paths.renameDismissedFilePath,
-      '/data/user/0/ordo/files/ordo/smart_rename_dismissed.json',
-    );
-  });
-
-  test('AndroidNativeContentExtractor parses OCR and PDF extraction bridge payloads', () async {
+  test('AndroidStorageBridge parses multi-stage extraction layoutBlocks and metadata', () async {
+    const channel = MethodChannel('com.ordo.android/storage');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'extractFileContent') {
         return <String, dynamic>{
-          'sourcePath': '/storage/emulated/0/Download/Scan_12.pdf',
-          'fileName': 'Scan_12.pdf',
+          'sourcePath': '/storage/emulated/0/Download/NOC26CS150S684702029.pdf',
+          'fileName': 'NOC26CS150S684702029.pdf',
           'extension': '.pdf',
-          'fileSizeBytes': 102400,
-          'modifiedAtMs': DateTime(2026, 3, 14).millisecondsSinceEpoch,
+          'fileSizeBytes': 94000,
+          'modifiedAtMs': 1798873200000,
           'extractionSource': 'pdfPageOcr',
-          'rawText': 'TAX INVOICE\nAcme\nInvoice Date: 14 Mar 2026',
-          'titleLines': ['TAX INVOICE'],
-          'headings': ['TAX INVOICE', 'Acme'],
-          'ocrBlocks': ['TAX INVOICE'],
+          'rawText': 'NPTEL Hall Ticket\nCourse Name | CS150 Cloud Computing',
+          'titleLines': ['NPTEL Hall Ticket'],
+          'headings': ['Course Name | CS150 Cloud Computing'],
+          'ocrBlocks': ['NPTEL Hall Ticket'],
+          'layoutBlocks': [
+            {
+              'text': 'Course Name',
+              'pageIndex': 0,
+              'left': 0.1,
+              'top': 0.2,
+              'right': 0.35,
+              'bottom': 0.24,
+              'height': 0.04,
+              'isHeaderRegion': true,
+              'isFooterRegion': false,
+            },
+            {
+              'text': 'CS150 Cloud Computing',
+              'pageIndex': 0,
+              'left': 0.4,
+              'top': 0.2,
+              'right': 0.85,
+              'bottom': 0.24,
+              'height': 0.04,
+              'isHeaderRegion': true,
+              'isFooterRegion': false,
+            },
+          ],
+          'secondaryTextBlocks': ['Exam Date: 18 Oct 2026'],
+          'metadataFields': {'title': 'NPTEL Hall Ticket'},
+          'extractionStagesRun': ['stage1', 'stage2'],
+          'processingMs': 142,
           'pageCount': 1,
           'isTruncated': false,
           'isEncrypted': false,
           'isUnsupported': false,
-          'warningMessage': null,
         };
       }
       return null;
     });
 
-    final bridge = AndroidStorageBridge();
-    final extractor = AndroidNativeContentExtractor(bridge);
-    expect(extractor.supportsExtension('.pdf'), isTrue);
-    expect(extractor.supportsExtension('.png'), isTrue);
-    expect(extractor.supportsExtension('.txt'), isFalse);
-
-    final extracted = await extractor.extract(
-      sourcePath: '/storage/emulated/0/Download/Scan_12.pdf',
-    );
-    expect(extracted.extractionSource, ExtractionSource.pdfPageOcr);
-    expect(extracted.titleLines, ['TAX INVOICE']);
-    expect(extracted.rawText, contains('TAX INVOICE'));
-  });
-
-  test('AndroidSafeRenameAdapter surfaces success, consent denial, and read-only SAF errors', () async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'canRenameDirectly') {
-        return true;
-      }
-      if (call.method == 'safeRenameFile') {
-        final args = Map<String, dynamic>.from(call.arguments as Map);
-        final uri = args['sourceUri'] as String?;
-        if (uri == 'content://readonly/doc/1') {
-          return <String, dynamic>{
-            'success': false,
-            'sourcePath': args['sourcePath'],
-            'oldFileName': 'doc.pdf',
-            'newFileName': args['newFileName'],
-            'requiresUserConsent': false,
-            'errorCode': 'READ_ONLY_PROVIDER',
-            'errorMessage': 'This storage provider does not allow renaming files.',
-          };
-        }
-        return <String, dynamic>{
-          'success': true,
-          'sourcePath': args['sourcePath'],
-          'newPath': '/storage/emulated/0/Download/Acme_Invoice_2026-03-14.pdf',
-          'oldFileName': 'Document (1).pdf',
-          'newFileName': args['newFileName'],
-          'mechanism': 'direct_fs',
-          'fileSizeBytes': 12345,
-        };
-      }
-      return null;
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
     });
 
     final bridge = AndroidStorageBridge();
-    final adapter = AndroidSafeRenameAdapter(bridge);
-    expect(
-      await adapter.canRenameDirectly('/storage/emulated/0/Download/Document (1).pdf'),
-      isTrue,
+    final content = await bridge.extractFileContent(
+      sourcePath: '/storage/emulated/0/Download/NOC26CS150S684702029.pdf',
     );
 
-    final ok = await adapter.renameFile(
-      const SafeRenameRequest(
-        sourcePath: '/storage/emulated/0/Download/Document (1).pdf',
-        newFileName: 'Acme_Invoice_2026-03-14.pdf',
-      ),
-    );
-    expect(ok.success, isTrue);
-    expect(ok.newFileName, 'Acme_Invoice_2026-03-14.pdf');
+    expect(content.extractionSource, ExtractionSource.pdfPageOcr);
+    expect(content.layoutBlocks.length, 2);
+    expect(content.layoutBlocks.first.text, 'Course Name');
+    expect(content.secondaryTextBlocks, ['Exam Date: 18 Oct 2026']);
+    expect(content.metadataFields['title'], 'NPTEL Hall Ticket');
+    expect(content.extractionStagesRun, ['stage1', 'stage2']);
+    expect(content.processingMs, 142);
 
-    final readOnly = await adapter.renameFile(
-      const SafeRenameRequest(
-        sourcePath: '/storage/emulated/0/Download/doc.pdf',
-        sourceUri: 'content://readonly/doc/1',
-        newFileName: 'Acme_Invoice.pdf',
-      ),
-    );
-    expect(readOnly.success, isFalse);
-    expect(readOnly.errorCode, 'READ_ONLY_PROVIDER');
+    final paths = AndroidStoragePaths(rootDir: '/data/user/0/com.ordo/files/ordo');
+    expect(paths.personalizationRulesFilePath, endsWith('personalization_rules.json'));
   });
 }

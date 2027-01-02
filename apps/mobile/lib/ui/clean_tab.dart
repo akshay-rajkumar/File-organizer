@@ -15,11 +15,13 @@ class _IosCleanTab extends StatelessWidget {
     super.key,
     required this.controller,
     required this.titleController,
+    this.onOpenHistory,
     this.onOpenSettings,
   });
 
   final MobileController controller;
   final GlassLargeTitleController titleController;
+  final VoidCallback? onOpenHistory;
   final VoidCallback? onOpenSettings;
 
   @override
@@ -59,8 +61,14 @@ class _IosCleanTab extends StatelessWidget {
                       onPressed:
                           cleaner.isScanning ? () {} : cleaner.startScan,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
                   ],
+                  _HistoryHeaderButton(
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    onTap: () => onOpenHistory?.call(),
+                  ),
+                  const SizedBox(width: 4),
                   _SettingsHeaderButton(
                     isDark: isDark,
                     reduceTransparency: reduceTransparency,
@@ -186,8 +194,8 @@ class _IosCleanTab extends StatelessWidget {
                             badgeColor: const Color(0xFFBF5AF2),
                             title: 'Large Files',
                             subtitle: result == null
-                                ? 'Videos and files over ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB'
-                                : '${CleanerController.pluralize(result.largeFiles.length, 'file')} (≥ ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB) · ${CleanerController.formatBytes(result.largeFiles.fold<int>(0, (s, e) => s + e.sizeBytes))}',
+                                ? 'Review large items over ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB (not marked disposable)'
+                                : '${CleanerController.pluralize(result.largeFiles.length, 'file')} over ${(cleaner.largeFileThresholdBytes / (1024 * 1024)).round()} MB · Review before deleting',
                             onTap: () => _openReviewSheet(
                               context,
                               _CleanReviewKind.largeFiles,
@@ -214,7 +222,7 @@ class _IosCleanTab extends StatelessWidget {
                             reduceTransparency: reduceTransparency,
                             icon: CupertinoIcons.chat_bubble_2_fill,
                             badgeColor: const Color(0xFF32D74B),
-                            title: 'WhatsApp & App Media',
+                            title: 'App Media',
                             subtitle: () {
                               final appScan = result?.appMediaScan;
                               if (result == null) {
@@ -457,7 +465,7 @@ class _IosCleanTab extends StatelessWidget {
                             color: const Color(0xFF5E5CE6),
                           ),
                           title: Text(
-                            'Review App Caches',
+                            'App Cache Settings',
                             style: _IosTypography.body(isDark),
                           ),
                           subtitle: Text(
@@ -800,13 +808,28 @@ class _StorageOverviewCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (scanResult != null)
-                _MutedPill(
-                  label:
-                      '${CleanerController.formatBytes(scanResult!.totalReclaimableBytes)} reclaimable',
-                  bgColor: c.warningBg,
-                  fgColor: c.warningFg,
+              if (scanResult != null) ...[
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _MutedPill(
+                      label:
+                          '${CleanerController.formatBytes(scanResult!.totalReclaimableBytes)} verified',
+                      bgColor: c.activeBg,
+                      fgColor: c.activeFg,
+                    ),
+                    if (scanResult!.largeFiles.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${CleanerController.formatBytes(scanResult!.largeFiles.fold<int>(0, (s, e) => s + e.sizeBytes))} review candidates',
+                        style: _IosTypography.secondary(isDark)
+                            .copyWith(fontSize: 11),
+                      ),
+                    ],
+                  ],
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -926,7 +949,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Explore Folder Space',
+                          'Storage Breakdown',
                           style: _IosTypography.body(isDark),
                         ),
                         Text(
@@ -1008,7 +1031,7 @@ class _StorageOverviewCard extends StatelessWidget {
             )
           else
             _IosPrimarySquircleButton(
-              label: scanResult == null ? 'Scan Storage' : 'Rescan Storage',
+              label: 'Scan Storage',
               icon: CupertinoIcons.search,
               height: 50,
               isDark: isDark,

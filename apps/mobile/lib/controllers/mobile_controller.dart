@@ -12,6 +12,7 @@ import 'package:ordo_android/ordo_android.dart';
 import 'package:ordo_core/ordo_core.dart';
 
 import 'cleaner_controller.dart';
+import 'files_controller.dart';
 import 'smart_rename_controller.dart';
 
 class _NoopNotifier implements NotifierPort {
@@ -48,16 +49,34 @@ class MobileController extends ChangeNotifier {
           cacheFilePath: _paths.aiCacheFilePath,
         );
     _config = initialConfig ?? _defaultAndroidConfig();
+    _cleanupHistoryStore = CleanupHistoryStore(
+      filePath: _paths.cleanupHistoryFilePath,
+    );
     cleaner = cleanerController ??
         CleanerController(
           storageBridge: _bridge,
           storageRootProvider: () => rootStoragePath,
           swipeReviewedFilePath: p.join(_paths.dataDir, 'swipe_reviewed.json'),
+          onCleanupRecorded: (count, bytes, names) async {
+            await _cleanupHistoryStore.recordCleanup(
+              deletedCount: count,
+              reclaimedBytes: bytes,
+              categoryLabel: 'Storage cleanup',
+              itemNamesPreview: names,
+            );
+            _cleanupHistoryEntries = await _cleanupHistoryStore.listEntries();
+            notifyListeners();
+          },
         );
     smartRename = SmartRenameController(
       storagePaths: _paths,
       bridge: _bridge,
       onFilesUpdated: _handleSmartRenamedFiles,
+    );
+    files = FilesController(
+      bridge: _bridge,
+      storagePaths: _paths,
+      hasAccessProvider: () => _hasAllFilesAccess,
     );
   }
 
@@ -109,9 +128,11 @@ class MobileController extends ChangeNotifier {
   final SecretStorePort _secretStore;
   final http.Client _httpClient;
   late final HistoryStore _historyStore;
+  late final CleanupHistoryStore _cleanupHistoryStore;
   late final AiClassifier _aiClassifier;
   late final CleanerController cleaner;
   late final SmartRenameController smartRename;
+  late final FilesController files;
 
   late RuleConfig _config;
   bool _hasAllFilesAccess = false;
@@ -144,6 +165,7 @@ class MobileController extends ChangeNotifier {
   String? _errorMessage;
 
   List<HistoryIndexEntry> _historyEntries = const [];
+  List<CleanupHistoryEntry> _cleanupHistoryEntries = const [];
   final Map<String, BatchLog> _batchCache = {};
 
   late final ValueNotifier<({bool isDarkMode, bool reduceTransparency})>
@@ -157,8 +179,11 @@ class MobileController extends ChangeNotifier {
   List<MoveOperation> _cachedFilteredOps = const [];
   int? _cachedSelectedActionableCount;
 
+  bool _disposed = false;
+
   @override
   void notifyListeners() {
+    if (_disposed) return;
     _cachedSelectedActionableCount = null;
     super.notifyListeners();
   }
@@ -202,6 +227,9 @@ class MobileController extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   List<HistoryIndexEntry> get historyEntries => _historyEntries;
+  List<CleanupHistoryEntry> get cleanupHistoryEntries => _cleanupHistoryEntries;
+  CleanupHistoryStore get cleanupHistoryStore => _cleanupHistoryStore;
+  AndroidStorageBridge get storageBridge => _bridge;
 
   bool get useAi => _config.aiConfig.enabled;
   AiProvider get aiProvider => _config.aiConfig.provider;
@@ -356,11 +384,11 @@ class MobileController extends ChangeNotifier {
 
     await smartRename.initialize(deviceTier: _performanceProfile.tier);
     await refreshHistory();
+    unawaited(files.initialize());
     if (_hasAllFilesAccess) {
       await Future.wait([
         refreshActiveDirectorySummary(),
         cleaner.refreshStorageStats(),
-        smartRename.scanDiscoveryForDirectory(_targetDirectory),
       ]);
     }
   }
@@ -512,6 +540,7 @@ class MobileController extends ChangeNotifier {
       await _loadStandardDirectories();
       await refreshActiveDirectorySummary();
       await cleaner.refreshStorageStats();
+      unawaited(files.refreshHome(force: true));
     }
   }
 
@@ -523,6 +552,7 @@ class MobileController extends ChangeNotifier {
       if (_hasAllFilesAccess) {
         await refreshActiveDirectorySummary();
         await cleaner.refreshStorageStats();
+        unawaited(files.refreshHome(force: true));
       }
     } catch (e) {
       _errorMessage = 'Could not open All Files Access settings: $e';
@@ -1120,9 +1150,17 @@ class MobileController extends ChangeNotifier {
 
   Future<void> refreshHistory() async {
     _historyEntries = await _historyStore.listIndex();
+    _cleanupHistoryEntries = await _cleanupHistoryStore.listEntries();
     final activeIds = _historyEntries.map((e) => e.batchId).toSet();
     _batchCache.removeWhere((id, _) => !activeIds.contains(id));
     notifyListeners();
+  }
+
+  Future<void> refreshUnifiedHistory() async {
+    await Future.wait([
+      refreshHistory(),
+      smartRename.refreshHistory(),
+    ]);
   }
 
   BatchLog? getBatchDetails(String batchId) => _batchCache[batchId];
@@ -1199,6 +1237,9 @@ class MobileController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    files.removeListener(notifyListeners);
+    files.dispose();
     appearanceListenable.dispose();
     cleaner.dispose();
     super.dispose();

@@ -35,6 +35,52 @@ class FilenameSanitizer {
     'wa',
   };
 
+  static const Set<String> _protectedTechTokens = {
+    'c++',
+    'c#',
+    'f#',
+    '.net',
+  };
+
+  static const Set<String> _preservedUppercaseAcronyms = {
+    'C++',
+    'C#',
+    'F#',
+    'SQL',
+    'DBMS',
+    'HTML',
+    'CSS',
+    'API',
+    'REST',
+    'NPTEL',
+    'CTF',
+    'AI',
+    'ML',
+    'OS',
+    'UI',
+    'UX',
+    'PDF',
+    'HTTP',
+    'HTTPS',
+    'JSON',
+    'XML',
+    'CSV',
+    'SDK',
+    'JDK',
+    'CPU',
+    'GPU',
+    'RAM',
+    'OOP',
+    'DSA',
+    'CN',
+    'TOC',
+    'CGPA',
+    'UPI',
+    'PNR',
+    'IT',
+    'CS',
+  };
+
   /// Normalizes a raw extension like `"pdf"` or `".PDF"` to lowercase `".pdf"`.
   static String normalizeExtension(String extension) {
     final trimmed = extension.trim();
@@ -69,10 +115,26 @@ class FilenameSanitizer {
     final rawParts = text.split(RegExp(r'\s+'));
     final tokens = <String>[];
     for (final part in rawParts) {
-      final cleaned = part.replaceAll(
-        RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true),
+      final unwrapped = part.replaceAll(
+        RegExp(r'''^[\(\[\{"',;:]+|[\)\]\}"',;:]+$'''),
         '',
       );
+      final unwrappedLower = unwrapped.toLowerCase();
+      String cleaned;
+      if (_protectedTechTokens.contains(unwrappedLower)) {
+        cleaned = switch (unwrappedLower) {
+          'c++' => 'C++',
+          'c#' => 'C#',
+          'f#' => 'F#',
+          '.net' => 'DotNet',
+          _ => unwrapped,
+        };
+      } else {
+        cleaned = part.replaceAll(
+          RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true),
+          '',
+        );
+      }
       if (cleaned.isEmpty) continue;
       final lower = cleaned.toLowerCase();
       if (stripFillers && _fillerWords.contains(lower)) continue;
@@ -150,10 +212,17 @@ class FilenameSanitizer {
     CapitalizationStyle style, {
     required bool isFirst,
   }) {
+    if (style == CapitalizationStyle.lowerCase) {
+      return token.toLowerCase();
+    }
+    final upper = token.toUpperCase();
+    if (_preservedUppercaseAcronyms.contains(upper)) {
+      return style == CapitalizationStyle.upperCase ? upper : upper;
+    }
     if (style == CapitalizationStyle.titleCase) {
       // Keep short well-known acronyms (DBMS, PDF, API) and mixed-case brands (IndiGo, PayPal).
       if (token.length <= 5 &&
-          token == token.toUpperCase() &&
+          token == upper &&
           RegExp(r'^[A-Z0-9]+$').hasMatch(token)) {
         return token;
       }
@@ -165,7 +234,7 @@ class FilenameSanitizer {
     }
     return switch (style) {
       CapitalizationStyle.lowerCase => token.toLowerCase(),
-      CapitalizationStyle.upperCase => token.toUpperCase(),
+      CapitalizationStyle.upperCase => upper,
       CapitalizationStyle.sentenceCase => isFirst
           ? _capitalizeFirst(token)
           : token.toLowerCase(),

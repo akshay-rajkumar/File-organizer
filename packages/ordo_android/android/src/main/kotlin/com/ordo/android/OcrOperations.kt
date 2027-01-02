@@ -5,7 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -35,9 +38,12 @@ internal class OcrOperations(private val context: Context) {
     companion object {
         private const val TAG = "OrdoOcrOps"
         private const val MAX_PDF_BYTES_TO_SCAN = 2 * 1024 * 1024
+        private const val STAGE2_MIN_READABLE_CHARS = 90
+        private const val STAGE2_MIN_WORDS = 12
+        private const val MAX_TIME_BUDGET_MS = 4500L
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         private val STATUS_BAR_NOISE = Regex(
-            """^(\d{1,2}:\d{2}(\s*[AP]M)?|5G|4G|LTE|VoLTE|\d{1,3}%)$""",
+            """^(\d{1,2}:\d{2}(\s*[AP]M)?|5G|4G\+?|3G|LTE|VoLTE|Wi-?Fi|\d{1,3}%)$""",
             RegexOption.IGNORE_CASE,
         )
     }
@@ -117,7 +123,9 @@ internal class OcrOperations(private val context: Context) {
         maxChars: Int,
         isLowRamDevice: Boolean,
     ): Map<String, Any?> {
+        val startMs = System.currentTimeMillis()
         val maxDim = if (isLowRamDevice) 1280 else 1600
+        val stagesRun = mutableListOf("stage1")
         var bitmap: Bitmap? = null
         try {
             bitmap = decodeOrientedBitmap(
@@ -137,6 +145,11 @@ internal class OcrOperations(private val context: Context) {
                     "titleLines" to emptyList<String>(),
                     "headings" to emptyList<String>(),
                     "ocrBlocks" to emptyList<String>(),
+                    "layoutBlocks" to emptyList<Map<String, Any>>(),
+                    "secondaryTextBlocks" to emptyList<String>(),
+                    "metadataFields" to emptyMap<String, String>(),
+                    "extractionStagesRun" to stagesRun,
+                    "processingMs" to (System.currentTimeMillis() - startMs),
                     "pageCount" to 0,
                     "isTruncated" to false,
                     "isEncrypted" to false,
@@ -146,11 +159,67 @@ internal class OcrOperations(private val context: Context) {
             }
 
             val ocr = runTextRecognition(bitmap)
-            val parsed = parseOcrStructure(
+            var parsed = parseOcrStructure(
                 visionText = ocr,
+                imageWidth = bitmap.width,
                 imageHeight = bitmap.height,
+                pageIndex = 0,
                 maxChars = maxChars,
             )
+            val secondaryBlocks = mutableListOf<String>()
+
+            // Stage 2: Adaptive contrast/grayscale enhancement & top-band header crop
+            // ONLY when Stage 1 yields sparse evidence and time budget remains.
+            val elapsedMs = System.currentTimeMillis() - startMs
+            if (isSparseText(parsed.rawText) && elapsedMs < MAX_TIME_BUDGET_MS) {
+                stagesRun.add("stage2")
+                var enhanced: Bitmap? = null
+                try {
+                    enhanced = createEnhancedContrastBitmap(bitmap)
+                    val enhancedOcr = runTextRecognition(enhanced)
+                    val enhancedParsed = parseOcrStructure(
+                        visionText = enhancedOcr,
+                        imageWidth = enhanced.width,
+                        imageHeight = enhanced.height,
+                        pageIndex = 0,
+                        maxChars = maxChars,
+                    )
+                    if (enhancedParsed.rawText.length > parsed.rawText.length + 12) {
+                        if (parsed.rawText.isNotEmpty()) {
+                            secondaryBlocks.add(parsed.rawText)
+                        }
+                        parsed = enhancedParsed
+                    } else if (enhancedParsed.rawText.isNotBlank()) {
+                        secondaryBlocks.add(enhancedParsed.rawText)
+                    }
+                } catch (_: Throwable) {
+                    // Keep Stage 1 result cleanly if enhancement fails.
+                } finally {
+                    enhanced?.recycle()
+                }
+            }
+
+            // Focused header crop pass on tall documents/receipts when initial titles look thin.
+            if (parsed.titleLines.isEmpty() &&
+                bitmap.height > bitmap.width * 1.15 &&
+                (System.currentTimeMillis() - startMs) < MAX_TIME_BUDGET_MS
+            ) {
+                if (!stagesRun.contains("stage2")) stagesRun.add("stage2")
+                var headerCrop: Bitmap? = null
+                try {
+                    val cropH = max(64, (bitmap.height * 0.24f).toInt())
+                    headerCrop = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, cropH)
+                    val headerOcr = runTextRecognition(headerCrop)
+                    val headerText = headerOcr.text.trim()
+                    if (headerText.length >= 4) {
+                        secondaryBlocks.add(headerText)
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    headerCrop?.recycle()
+                }
+            }
+
             return mapOf(
                 "sourcePath" to sourcePath,
                 "fileName" to fileName,
@@ -162,6 +231,11 @@ internal class OcrOperations(private val context: Context) {
                 "titleLines" to parsed.titleLines,
                 "headings" to parsed.headings,
                 "ocrBlocks" to parsed.blocks,
+                "layoutBlocks" to parsed.layoutBlocks,
+                "secondaryTextBlocks" to secondaryBlocks.distinct(),
+                "metadataFields" to emptyMap<String, String>(),
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to 1,
                 "isTruncated" to parsed.truncated,
                 "isEncrypted" to false,
@@ -181,6 +255,11 @@ internal class OcrOperations(private val context: Context) {
                 "titleLines" to emptyList<String>(),
                 "headings" to emptyList<String>(),
                 "ocrBlocks" to emptyList<String>(),
+                "layoutBlocks" to emptyList<Map<String, Any>>(),
+                "secondaryTextBlocks" to emptyList<String>(),
+                "metadataFields" to emptyMap<String, String>(),
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to 0,
                 "isTruncated" to false,
                 "isEncrypted" to false,
@@ -203,7 +282,9 @@ internal class OcrOperations(private val context: Context) {
         maxPages: Int,
         isLowRamDevice: Boolean,
     ): Map<String, Any?> {
-        // Step 1: Try lightweight bounded embedded PDF text stream extraction first.
+        val startMs = System.currentTimeMillis()
+        val stagesRun = mutableListOf("stage1")
+        // Stage 1: Try lightweight bounded embedded PDF text stream extraction first.
         val embedded = tryExtractEmbeddedPdfText(file, sourceUri, maxChars)
         if (embedded.isEncrypted) {
             return mapOf(
@@ -217,6 +298,11 @@ internal class OcrOperations(private val context: Context) {
                 "titleLines" to emptyList<String>(),
                 "headings" to emptyList<String>(),
                 "ocrBlocks" to emptyList<String>(),
+                "layoutBlocks" to emptyList<Map<String, Any>>(),
+                "secondaryTextBlocks" to emptyList<String>(),
+                "metadataFields" to embedded.metadataFields,
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to 0,
                 "isTruncated" to false,
                 "isEncrypted" to true,
@@ -225,8 +311,11 @@ internal class OcrOperations(private val context: Context) {
             )
         }
 
-        if (embedded.text.trim().length >= 40) {
-            val lines = embedded.text
+        val embeddedTrimmed = embedded.text.trim()
+        if (embeddedTrimmed.length >= STAGE2_MIN_READABLE_CHARS &&
+            hasRichEmbeddedQuality(embeddedTrimmed)
+        ) {
+            val lines = embeddedTrimmed
                 .split('\n')
                 .map { it.trim() }
                 .filter { it.length >= 2 }
@@ -237,10 +326,15 @@ internal class OcrOperations(private val context: Context) {
                 "fileSizeBytes" to fileSize,
                 "modifiedAtMs" to modifiedMs,
                 "extractionSource" to "pdfEmbeddedText",
-                "rawText" to embedded.text,
-                "titleLines" to lines.take(2),
-                "headings" to lines.take(6),
-                "ocrBlocks" to lines.take(12),
+                "rawText" to embeddedTrimmed,
+                "titleLines" to lines.take(3),
+                "headings" to lines.take(8),
+                "ocrBlocks" to lines.take(14),
+                "layoutBlocks" to emptyList<Map<String, Any>>(),
+                "secondaryTextBlocks" to emptyList<String>(),
+                "metadataFields" to embedded.metadataFields,
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to embedded.estimatedPages,
                 "isTruncated" to embedded.truncated,
                 "isEncrypted" to false,
@@ -249,7 +343,9 @@ internal class OcrOperations(private val context: Context) {
             )
         }
 
-        // Step 2: Fallback to Android PdfRenderer + bundled ML Kit OCR on pages 1..maxPages.
+        // Stage 2: Android PdfRenderer + bundled ML Kit OCR on pages 1..maxPages
+        // (with selective contrast enhancement & optional 4th-page probe only when sparse).
+        stagesRun.add("stage2")
         var pfd: ParcelFileDescriptor? = null
         var renderer: PdfRenderer? = null
         try {
@@ -257,49 +353,89 @@ internal class OcrOperations(private val context: Context) {
             if (pfd == null) {
                 return pdfFallbackMap(
                     sourcePath, fileName, fileSize, modifiedMs,
-                    rawText = embedded.text,
+                    rawText = embeddedTrimmed,
+                    metadata = embedded.metadataFields,
+                    stagesRun = stagesRun,
+                    processingMs = System.currentTimeMillis() - startMs,
                     warning = "Could not open PDF descriptor.",
                 )
             }
             renderer = PdfRenderer(pfd)
             val totalPages = renderer.pageCount
-            val pagesToProcess = min(totalPages, maxPages)
-            val targetMaxWidth = if (isLowRamDevice) 1100 else 1440
+            val initialPages = min(totalPages, maxPages.coerceIn(1, 3))
+            val targetMaxWidth = if (isLowRamDevice) 1150 else 1500
 
             val combinedText = StringBuilder()
             val titleLines = mutableListOf<String>()
             val headings = mutableListOf<String>()
             val blocks = mutableListOf<String>()
+            val layoutBlocks = mutableListOf<Map<String, Any>>()
+            val secondaryBlocks = mutableListOf<String>()
 
-            if (embedded.text.isNotBlank()) {
-                combinedText.append(embedded.text).append('\n')
+            if (embeddedTrimmed.isNotBlank()) {
+                secondaryBlocks.add(embeddedTrimmed)
             }
 
-            for (pageIndex in 0 until pagesToProcess) {
-                if (combinedText.length >= maxChars) break
+            suspend fun processPdfPage(pageIndex: Int, enhanceContrast: Boolean) {
                 var page: PdfRenderer.Page? = null
                 var pageBitmap: Bitmap? = null
+                var workBitmap: Bitmap? = null
                 try {
                     page = renderer.openPage(pageIndex)
                     val scale = targetMaxWidth.toFloat() / max(1, page.width)
-                    val clampedScale = scale.coerceIn(0.6f, 2.5f)
+                    val clampedScale = scale.coerceIn(0.75f, 2.5f)
                     val w = max(1, (page.width * clampedScale).toInt())
                     val h = max(1, (page.height * clampedScale).toInt())
                     pageBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     Canvas(pageBitmap).drawColor(Color.WHITE)
                     page.render(pageBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
 
-                    val ocr = runTextRecognition(pageBitmap)
-                    val parsed = parseOcrStructure(
+                    val inputBitmap = if (enhanceContrast) {
+                        workBitmap = createEnhancedContrastBitmap(pageBitmap)
+                        workBitmap
+                    } else {
+                        pageBitmap
+                    }
+
+                    val ocr = runTextRecognition(inputBitmap)
+                    var parsed = parseOcrStructure(
                         visionText = ocr,
-                        imageHeight = h,
+                        imageWidth = inputBitmap.width,
+                        imageHeight = inputBitmap.height,
+                        pageIndex = pageIndex,
                         maxChars = maxChars - combinedText.length,
                     )
+
+                    // Retry first page with contrast enhancement + header/footer strip if sparse.
+                    if (!enhanceContrast && pageIndex == 0 && isSparseText(parsed.rawText)) {
+                        var retryBmp: Bitmap? = null
+                        try {
+                            retryBmp = createEnhancedContrastBitmap(pageBitmap)
+                            val retryOcr = runTextRecognition(retryBmp)
+                            val retryParsed = parseOcrStructure(
+                                visionText = retryOcr,
+                                imageWidth = retryBmp.width,
+                                imageHeight = retryBmp.height,
+                                pageIndex = pageIndex,
+                                maxChars = maxChars - combinedText.length,
+                            )
+                            if (retryParsed.rawText.length > parsed.rawText.length) {
+                                parsed = retryParsed
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            retryBmp?.recycle()
+                        }
+                    }
+
                     if (pageIndex == 0) {
                         titleLines.addAll(parsed.titleLines)
                     }
                     headings.addAll(parsed.headings)
                     blocks.addAll(parsed.blocks)
+                    if (layoutBlocks.size < 80) {
+                        layoutBlocks.addAll(parsed.layoutBlocks.take(80 - layoutBlocks.size))
+                    }
                     if (parsed.rawText.isNotEmpty()) {
                         combinedText.append(parsed.rawText).append('\n')
                     }
@@ -307,11 +443,28 @@ internal class OcrOperations(private val context: Context) {
                     try {
                         page?.close()
                     } catch (_: Exception) {}
+                    workBitmap?.recycle()
                     pageBitmap?.recycle()
                 }
             }
 
-            val finalRaw = combinedText.toString().take(maxChars).trim()
+            for (pageIndex in 0 until initialPages) {
+                if (combinedText.length >= maxChars) break
+                if ((System.currentTimeMillis() - startMs) > MAX_TIME_BUDGET_MS) break
+                processPdfPage(pageIndex, enhanceContrast = false)
+            }
+
+            // Selective page 4 probe ONLY when initial 3 pages are still thin on a >3-page PDF.
+            if (totalPages > 3 &&
+                combinedText.length < 220 &&
+                (System.currentTimeMillis() - startMs) < MAX_TIME_BUDGET_MS
+            ) {
+                processPdfPage(3, enhanceContrast = false)
+            }
+
+            val finalRaw = (if (combinedText.isNotBlank()) combinedText.toString() else embeddedTrimmed)
+                .take(maxChars)
+                .trim()
             return mapOf(
                 "sourcePath" to sourcePath,
                 "fileName" to fileName,
@@ -320,11 +473,16 @@ internal class OcrOperations(private val context: Context) {
                 "modifiedAtMs" to modifiedMs,
                 "extractionSource" to if (finalRaw.isNotEmpty()) "pdfPageOcr" else "filenameOnly",
                 "rawText" to finalRaw,
-                "titleLines" to titleLines.distinct().take(3),
-                "headings" to headings.distinct().take(8),
-                "ocrBlocks" to blocks.take(16),
+                "titleLines" to titleLines.distinct().take(4),
+                "headings" to headings.distinct().take(10),
+                "ocrBlocks" to blocks.take(18),
+                "layoutBlocks" to layoutBlocks,
+                "secondaryTextBlocks" to secondaryBlocks.distinct(),
+                "metadataFields" to embedded.metadataFields,
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to totalPages,
-                "isTruncated" to (totalPages > pagesToProcess || combinedText.length >= maxChars),
+                "isTruncated" to (totalPages > maxPages || combinedText.length >= maxChars),
                 "isEncrypted" to false,
                 "isUnsupported" to false,
                 "warningMessage" to null,
@@ -341,6 +499,11 @@ internal class OcrOperations(private val context: Context) {
                 "titleLines" to emptyList<String>(),
                 "headings" to emptyList<String>(),
                 "ocrBlocks" to emptyList<String>(),
+                "layoutBlocks" to emptyList<Map<String, Any>>(),
+                "secondaryTextBlocks" to emptyList<String>(),
+                "metadataFields" to embedded.metadataFields,
+                "extractionStagesRun" to stagesRun,
+                "processingMs" to (System.currentTimeMillis() - startMs),
                 "pageCount" to 0,
                 "isTruncated" to false,
                 "isEncrypted" to true,
@@ -351,7 +514,10 @@ internal class OcrOperations(private val context: Context) {
             Log.w(TAG, "PDF render OCR fallback for $fileName: ${t.message}")
             return pdfFallbackMap(
                 sourcePath, fileName, fileSize, modifiedMs,
-                rawText = embedded.text,
+                rawText = embeddedTrimmed,
+                metadata = embedded.metadataFields,
+                stagesRun = stagesRun,
+                processingMs = System.currentTimeMillis() - startMs,
                 warning = "PDF content could not be rendered (${t.javaClass.simpleName}).",
             )
         } finally {
@@ -370,6 +536,9 @@ internal class OcrOperations(private val context: Context) {
         fileSize: Long,
         modifiedMs: Long,
         rawText: String,
+        metadata: Map<String, String> = emptyMap(),
+        stagesRun: List<String> = listOf("stage1"),
+        processingMs: Long = 0L,
         warning: String?,
     ): Map<String, Any?> = mapOf(
         "sourcePath" to sourcePath,
@@ -382,6 +551,11 @@ internal class OcrOperations(private val context: Context) {
         "titleLines" to emptyList<String>(),
         "headings" to emptyList<String>(),
         "ocrBlocks" to emptyList<String>(),
+        "layoutBlocks" to emptyList<Map<String, Any>>(),
+        "secondaryTextBlocks" to emptyList<String>(),
+        "metadataFields" to metadata,
+        "extractionStagesRun" to stagesRun,
+        "processingMs" to processingMs,
         "pageCount" to 0,
         "isTruncated" to false,
         "isEncrypted" to false,
@@ -502,21 +676,70 @@ internal class OcrOperations(private val context: Context) {
         }
     }
 
+    private fun isSparseText(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length < 36) return true
+        val words = trimmed.split(Regex("""\s+""")).count { it.length >= 2 }
+        return words < 6
+    }
+
+    private fun hasRichEmbeddedQuality(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length < STAGE2_MIN_READABLE_CHARS) return false
+        val words = trimmed.split(Regex("""\s+""")).count { it.length >= 2 }
+        if (words < STAGE2_MIN_WORDS) return false
+        val alnumCount = trimmed.count { it.isLetterOrDigit() }
+        return alnumCount.toDouble() / trimmed.length >= 0.45
+    }
+
+    /**
+     * Lightweight pure-Android grayscale + contrast normalization using ColorMatrix
+     * for faint scans and low-contrast receipts without third-party native libs.
+     */
+    private fun createEnhancedContrastBitmap(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val grayscale = ColorMatrix().apply { setSaturation(0f) }
+        val contrast = 1.45f
+        val translate = (-0.5f * contrast + 0.5f) * 255f
+        val contrastMatrix = ColorMatrix(
+            floatArrayOf(
+                contrast, 0f, 0f, 0f, translate,
+                0f, contrast, 0f, 0f, translate,
+                0f, 0f, contrast, 0f, translate,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
+        grayscale.postConcat(contrastMatrix)
+        val paint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(grayscale)
+            isFilterBitmap = true
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
+
     private data class ParsedOcr(
         val rawText: String,
         val titleLines: List<String>,
         val headings: List<String>,
         val blocks: List<String>,
+        val layoutBlocks: List<Map<String, Any>>,
         val truncated: Boolean,
     )
 
     private fun parseOcrStructure(
         visionText: Text,
+        imageWidth: Int,
         imageHeight: Int,
+        pageIndex: Int,
         maxChars: Int,
     ): ParsedOcr {
+        val safeW = max(1, imageWidth).toDouble()
+        val safeH = max(1, imageHeight).toDouble()
         val statusBarCutoffPx = (imageHeight * 0.055f).toInt()
         val rawLines = mutableListOf<Triple<String, Int, Int>>() // text, height, top
+        val layoutMaps = mutableListOf<Map<String, Any>>()
 
         for (block in visionText.textBlocks) {
             for (line in block.lines) {
@@ -530,6 +753,27 @@ internal class OcrOperations(private val context: Context) {
                 val h = box?.height() ?: 12
                 val top = box?.top ?: 0
                 rawLines.add(Triple(text, h, top))
+
+                if (box != null && layoutMaps.size < 80) {
+                    val leftN = (box.left / safeW).coerceIn(0.0, 1.0)
+                    val topN = (box.top / safeH).coerceIn(0.0, 1.0)
+                    val rightN = (box.right / safeW).coerceIn(0.0, 1.0)
+                    val bottomN = (box.bottom / safeH).coerceIn(0.0, 1.0)
+                    val heightN = (h / safeH).coerceIn(0.0, 1.0)
+                    layoutMaps.add(
+                        mapOf(
+                            "text" to text,
+                            "pageIndex" to pageIndex,
+                            "left" to leftN,
+                            "top" to topN,
+                            "right" to rightN,
+                            "bottom" to bottomN,
+                            "height" to heightN,
+                            "isHeaderRegion" to (topN < 0.22),
+                            "isFooterRegion" to (bottomN > 0.80),
+                        ),
+                    )
+                }
             }
         }
 
@@ -564,6 +808,7 @@ internal class OcrOperations(private val context: Context) {
             titleLines = titleLines,
             headings = headings,
             blocks = visionText.textBlocks.take(12).map { it.text.trim() }.filter { it.isNotEmpty() },
+            layoutBlocks = layoutMaps,
             truncated = truncated,
         )
     }
@@ -573,11 +818,12 @@ internal class OcrOperations(private val context: Context) {
         val isEncrypted: Boolean,
         val estimatedPages: Int,
         val truncated: Boolean,
+        val metadataFields: Map<String, String> = emptyMap(),
     )
 
     /**
-     * Fast, bounded ASCII/FlateDecode PDF content stream scanner without heavy external
-     * native libraries. Falls back cleanly to Android PdfRenderer + OCR when needed.
+     * Fast, bounded ASCII/FlateDecode PDF content stream + metadata scanner without heavy
+     * external native libraries. Falls back cleanly to Android PdfRenderer + OCR when needed.
      */
     private fun tryExtractEmbeddedPdfText(
         file: File,
@@ -600,12 +846,13 @@ internal class OcrOperations(private val context: Context) {
             }
 
             val latin1 = String(bytes, Charsets.ISO_8859_1)
-            val isEncrypted = latin1.contains("/Encrypt ")
+            val isEncrypted = Regex("""/Encrypt\b""").containsMatchIn(latin1)
             if (isEncrypted) {
                 return EmbeddedPdfResult("", true, 0, false)
             }
 
             val pageCount = Regex("""/Type\s*/Page\b""").findAll(latin1).count()
+            val metadata = extractPdfMetadata(latin1)
             val outText = StringBuilder()
 
             // Inspect up to 16 stream..endstream blocks cleanly.
@@ -642,9 +889,63 @@ internal class OcrOperations(private val context: Context) {
                 isEncrypted = false,
                 estimatedPages = pageCount,
                 truncated = outText.length >= maxChars,
+                metadataFields = metadata,
             )
         } catch (_: Throwable) {
             EmbeddedPdfResult("", false, 0, false)
+        }
+    }
+
+    private fun extractPdfMetadata(latin1: String): Map<String, String> {
+        val meta = mutableMapOf<String, String>()
+        // Deliberately exclude /Author to avoid surfacing personal user names as document titles.
+        val literalTitle = Regex("""/Title\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)""").find(latin1)
+        if (literalTitle != null) {
+            val decoded = decodePdfString(literalTitle.groupValues[1])
+            if (isReadablePdfFragment(decoded)) {
+                meta["title"] = decoded.take(80)
+            }
+        } else {
+            val hexTitle = Regex("""/Title\s*<([0-9A-Fa-f]{4,160})>""").find(latin1)
+            if (hexTitle != null) {
+                val decoded = decodePdfHexString(hexTitle.groupValues[1])
+                if (isReadablePdfFragment(decoded)) {
+                    meta["title"] = decoded.take(80)
+                }
+            }
+        }
+        val literalSubj = Regex("""/Subject\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)""").find(latin1)
+        if (literalSubj != null) {
+            val decoded = decodePdfString(literalSubj.groupValues[1])
+            if (isReadablePdfFragment(decoded)) {
+                meta["subject"] = decoded.take(80)
+            }
+        }
+        return meta
+    }
+
+    private fun decodePdfString(raw: String): String {
+        if (raw.length >= 2 && raw[0].code == 0xFE && raw[1].code == 0xFF) {
+            val bytes = raw.substring(2).toByteArray(Charsets.ISO_8859_1)
+            return String(bytes, Charsets.UTF_16BE).trim()
+        }
+        return unescapePdfString(raw)
+    }
+
+    private fun decodePdfHexString(hex: String): String {
+        val clean = hex.replace(Regex("""\s+"""), "")
+        if (clean.length < 4 || clean.length % 2 != 0) return ""
+        return try {
+            val bytes = ByteArray(clean.length / 2) { idx ->
+                clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+            if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE).trim()
+            } else {
+                String(bytes, Charsets.ISO_8859_1).trim()
+            }
+        } catch (_: Throwable) {
+            ""
         }
     }
 

@@ -1,23 +1,34 @@
 import '../models/smart_rename_models.dart';
+import 'filename_quality_scorer.dart';
 import 'filename_sanitizer.dart';
+import 'personalization_store.dart';
 import 'sensitive_data_redactor.dart';
 
 class FilenameGenerationService {
   FilenameGenerationService({
     FilenameSanitizer? sanitizer,
     SensitiveDataRedactor? redactor,
+    FilenameQualityScorer? qualityScorer,
+    PersonalizationStore? personalizationStore,
   })  : _sanitizer = sanitizer ?? const FilenameSanitizer(),
-        _redactor = redactor ?? const SensitiveDataRedactor();
+        _redactor = redactor ?? const SensitiveDataRedactor(),
+        _qualityScorer = qualityScorer ?? const FilenameQualityScorer(),
+        _personalizationStore = personalizationStore;
 
   final FilenameSanitizer _sanitizer;
   final SensitiveDataRedactor _redactor;
+  final FilenameQualityScorer _qualityScorer;
+  final PersonalizationStore? _personalizationStore;
 
   SmartRenameSuggestion generate({
     required ExtractedContent content,
     required SmartRenameClassification classification,
     required RenamePreferences preferences,
+    PersonalizationStore? personalizationOverride,
   }) {
     final ext = FilenameSanitizer.normalizeExtension(content.extension);
+    final originalBase = _stripExt(content.fileName, ext);
+
     if (content.isUnsupported) {
       return SmartRenameSuggestion(
         sourcePath: content.sourcePath,
@@ -30,7 +41,7 @@ class FilenameGenerationService {
         confidenceScore: 0.0,
         confidenceLevel: ConfidenceLevel.low,
         confidenceReason: classification.reason,
-        recommendedBaseName: _stripExt(content.fileName, ext),
+        recommendedBaseName: originalBase,
         recommendedFileName: content.fileName,
         alternatives: const [],
         hasLowConfidenceFallback: true,
@@ -47,30 +58,46 @@ class FilenameGenerationService {
     final effectiveCaps = preferences.namingStyle == NamingStyle.snakeCase
         ? CapitalizationStyle.lowerCase
         : preferences.capitalization;
+    final activeStore = personalizationOverride ?? _personalizationStore;
 
     final entityTokens = _safeTokens(classification.entity);
-    final subjectTokens = _safeTokens(classification.subjectOrTopic);
+    final unitTokens = _safeTokens(
+      classification.structuredFields['unit'],
+      stripFillers: false,
+    );
+    final semesterTokens = _safeTokens(
+      classification.structuredFields['semester'],
+      stripFillers: false,
+    );
     final typeTokens = _safeTokens(
       classification.documentTypeLabel,
       stripFillers: false,
+    );
+    final subjectTokens = _stripTrailingOverlap(
+      _safeTokens(classification.subjectOrTopic),
+      typeTokens,
     );
     final categoryTokens = _safeTokens(
       classification.categoryLabel,
       stripFillers: false,
     );
 
-    final effectiveDate = classification.documentDate ?? content.modifiedAt;
-    final dateStr =
-        FilenameSanitizer.formatDate(effectiveDate, preferences.dateFormat);
-    final monthYearStr =
-        FilenameSanitizer.formatDate(effectiveDate, DateFormatPreference.yyyyMm);
+    final reliableDate = classification.documentDate;
+    final dateStr = reliableDate != null
+        ? FilenameSanitizer.formatDate(reliableDate, preferences.dateFormat)
+        : '';
 
-    // 1. Recommended style driven by user preferences
-    final recommendedTokens = _buildPrimaryTokens(
+    final rawRecommendedTokens = _buildPrimaryTokens(
       preferences: preferences,
+      subtype: classification.subtype,
+      domain: classification.domain,
+      structuredFields: classification.structuredFields,
+      subjectRaw: classification.subjectOrTopic,
       categoryTokens: categoryTokens,
       entityTokens: entityTokens,
       subjectTokens: subjectTokens,
+      unitTokens: unitTokens,
+      semesterTokens: semesterTokens,
       typeTokens: typeTokens,
       dateStr: dateStr,
       fallbackHeadingTokens: _safeTokens(
@@ -80,13 +107,78 @@ class FilenameGenerationService {
       ).take(3).toList(),
     );
 
+    final personalizedRecommendedTokens = activeStore != null
+        ? activeStore.applyToTokens(rawRecommendedTokens)
+        : rawRecommendedTokens;
+
+    final budgetedRecommendedTokens = _fitTokensBudget(
+      personalizedRecommendedTokens,
+      essentialTailCount: typeTokens.length,
+      hasTrailingDate: dateStr.isNotEmpty &&
+          preferences.namingStyle != NamingStyle.dateEntity,
+      preferKeepDateOverSubject:
+          classification.domain == DocumentDomain.finance ||
+              classification.domain == DocumentDomain.travel,
+      maxLength: preferences.maxLength,
+      sep: effectiveSeparator.char,
+    );
+
     final recommendedBase = _sanitizer.formatTokens(
-      recommendedTokens,
+      budgetedRecommendedTokens,
       separator: effectiveSeparator,
       capitalization: effectiveCaps,
       maxLength: preferences.maxLength,
-      fallback: _fallbackBase(classification, effectiveDate),
+      fallback: _fallbackBase(classification, reliableDate),
     );
+
+    // Quality & safety restraint: preserve clear existing names or low-confidence files.
+    final shouldKeepOriginal = _qualityScorer.shouldPreserveOriginal(
+      originalBase: originalBase,
+      candidateBase: recommendedBase,
+      confidence: classification.confidenceLevel,
+    );
+    if (shouldKeepOriginal && originalBase.trim().isNotEmpty) {
+      final keepFull = _sanitizer.buildFullFileName(
+        baseName: originalBase,
+        originalExtension: ext,
+        maxBaseLength: preferences.maxLength,
+        separator: effectiveSeparator,
+      );
+      return SmartRenameSuggestion(
+        sourcePath: content.sourcePath,
+        originalFileName: content.fileName,
+        extension: ext,
+        fileSizeBytes: content.fileSizeBytes,
+        modifiedAt: content.modifiedAt,
+        extractionSource: content.extractionSource,
+        classification: classification,
+        confidenceScore: classification.confidenceScore,
+        confidenceLevel: classification.confidenceLevel,
+        confidenceReason: classification.confidenceLevel == ConfidenceLevel.low
+            ? classification.reason
+            : 'Your existing filename is already clear and descriptive.',
+        recommendedBaseName: _stripExt(keepFull, ext),
+        recommendedFileName: keepFull,
+        alternatives: [
+          SuggestionOption(
+            variant: SuggestionVariant.recommended,
+            baseName: _stripExt(keepFull, ext),
+            fullFileName: keepFull,
+            reason: 'Existing filename kept for safety and clarity',
+          ),
+        ],
+        extractedSummaryKeywords: classification.matchedKeywords
+            .map((k) => _redactor.redactForFilename(k))
+            .where((k) => k.isNotEmpty)
+            .take(4)
+            .toList(),
+        hasLowConfidenceFallback:
+            classification.confidenceLevel == ConfidenceLevel.low,
+        isSupported: true,
+        redactedSensitiveTags: classification.redactedSensitiveTags,
+      );
+    }
+
     final recommendedFull = _sanitizer.buildFullFileName(
       baseName: recommendedBase,
       originalExtension: ext,
@@ -94,60 +186,97 @@ class FilenameGenerationService {
       separator: effectiveSeparator,
     );
 
-    // 2. Descriptive alternative (Entity/Subject + Type without forcing date unless empty)
-    final descriptiveTokens = <String>[
+    // Variant 2: Short (concise entity/subject + type, omits secondary date/unit).
+    final shortRawTokens = <String>[
       if (entityTokens.isNotEmpty) ...entityTokens,
       if (subjectTokens.isNotEmpty &&
           !_tokensMatch(subjectTokens, entityTokens))
-        ...subjectTokens,
+        ...subjectTokens.take(2),
       ...typeTokens,
-      if (monthYearStr.isNotEmpty && entityTokens.isEmpty && subjectTokens.isEmpty)
-        monthYearStr,
     ];
-    final descriptiveBase = _sanitizer.formatTokens(
-      descriptiveTokens,
+    final shortTokens = activeStore != null
+        ? activeStore.applyToTokens(shortRawTokens)
+        : shortRawTokens;
+    final shortBase = _sanitizer.formatTokens(
+      shortTokens,
       separator: effectiveSeparator,
       capitalization: effectiveCaps,
       maxLength: preferences.maxLength,
       fallback: recommendedBase,
     );
-    final descriptiveFull = _sanitizer.buildFullFileName(
-      baseName: descriptiveBase,
+    final shortFull = _sanitizer.buildFullFileName(
+      baseName: shortBase,
       originalExtension: ext,
       maxBaseLength: preferences.maxLength,
       separator: effectiveSeparator,
     );
 
-    // 3. Date-based alternative (Date + Entity/Subject + Type)
-    final isoDate = FilenameSanitizer.formatDate(
-      effectiveDate,
-      preferences.dateFormat == DateFormatPreference.none
-          ? DateFormatPreference.isoYyyyMmDd
-          : preferences.dateFormat,
-    );
-    final dateTokens = <String>[
-      if (isoDate.isNotEmpty) isoDate,
+    // Variant 3: Detailed (adds semester / unit / domain / reliable date).
+    final detailedRawTokens = <String>[
       if (entityTokens.isNotEmpty) ...entityTokens,
       if (subjectTokens.isNotEmpty &&
           !_tokensMatch(subjectTokens, entityTokens))
         ...subjectTokens,
+      if (semesterTokens.isNotEmpty) ...semesterTokens,
+      if (unitTokens.isNotEmpty && !_containsTokens(subjectTokens, unitTokens))
+        ...unitTokens,
       ...typeTokens,
+      if (dateStr.isNotEmpty) dateStr,
     ];
-    final dateBase = _sanitizer.formatTokens(
-      dateTokens,
+    final detailedTokens = activeStore != null
+        ? activeStore.applyToTokens(detailedRawTokens)
+        : detailedRawTokens;
+    final detailedBase = _sanitizer.formatTokens(
+      detailedTokens,
       separator: effectiveSeparator,
       capitalization: effectiveCaps,
-      maxLength: preferences.maxLength,
+      maxLength: (preferences.maxLength + 12).clamp(32, 96),
       fallback: recommendedBase,
     );
-    final dateFull = _sanitizer.buildFullFileName(
-      baseName: dateBase,
+    final detailedFull = _sanitizer.buildFullFileName(
+      baseName: detailedBase,
       originalExtension: ext,
-      maxBaseLength: preferences.maxLength,
+      maxBaseLength: (preferences.maxLength + 12).clamp(32, 96),
       separator: effectiveSeparator,
     );
 
-    // Build deduplicated up-to-3 suggestions.
+    // Optional Date-based variant ONLY when a genuine content/event date exists.
+    final String? dateFull = reliableDate != null
+        ? () {
+            final isoDate = FilenameSanitizer.formatDate(
+              reliableDate,
+              preferences.dateFormat == DateFormatPreference.none
+                  ? DateFormatPreference.isoYyyyMmDd
+                  : preferences.dateFormat,
+            );
+            final rawDateToks = <String>[
+              if (isoDate.isNotEmpty) isoDate,
+              if (entityTokens.isNotEmpty) ...entityTokens,
+              if (subjectTokens.isNotEmpty &&
+                  !_tokensMatch(subjectTokens, entityTokens))
+                ...subjectTokens,
+              ...typeTokens,
+            ];
+            final toks = activeStore != null
+                ? activeStore.applyToTokens(rawDateToks)
+                : rawDateToks;
+            final base = _sanitizer.formatTokens(
+              toks,
+              separator: effectiveSeparator,
+              capitalization: effectiveCaps,
+              maxLength: preferences.maxLength,
+              fallback: recommendedBase,
+            );
+            return _sanitizer.buildFullFileName(
+              baseName: base,
+              originalExtension: ext,
+              maxBaseLength: preferences.maxLength,
+              separator: effectiveSeparator,
+            );
+          }()
+        : null;
+
+    // Deduplicated up-to-3 distinct options.
     final options = <SuggestionOption>[
       SuggestionOption(
         variant: SuggestionVariant.recommended,
@@ -158,17 +287,29 @@ class FilenameGenerationService {
     ];
     final seenFull = <String>{recommendedFull.toLowerCase()};
 
-    if (seenFull.add(descriptiveFull.toLowerCase())) {
+    if (seenFull.add(shortFull.toLowerCase())) {
       options.add(
         SuggestionOption(
-          variant: SuggestionVariant.descriptive,
-          baseName: _stripExt(descriptiveFull, ext),
-          fullFileName: descriptiveFull,
-          reason: 'Focuses on topic & document type',
+          variant: SuggestionVariant.short,
+          baseName: _stripExt(shortFull, ext),
+          fullFileName: shortFull,
+          reason: 'Shorter scannable name',
         ),
       );
     }
-    if (seenFull.add(dateFull.toLowerCase())) {
+    if (seenFull.add(detailedFull.toLowerCase())) {
+      options.add(
+        SuggestionOption(
+          variant: SuggestionVariant.detailed,
+          baseName: _stripExt(detailedFull, ext),
+          fullFileName: detailedFull,
+          reason: 'Includes extra context for easy searching',
+        ),
+      );
+    }
+    if (options.length < 3 &&
+        dateFull != null &&
+        seenFull.add(dateFull.toLowerCase())) {
       options.add(
         SuggestionOption(
           variant: SuggestionVariant.dateBased,
@@ -206,7 +347,10 @@ class FilenameGenerationService {
   }
 
   /// Dynamic live preview helper for Naming Preferences UI.
-  String buildPreferencesPreview(RenamePreferences preferences) {
+  String buildPreferencesPreview(
+    RenamePreferences preferences, {
+    PersonalizationStore? personalizationStore,
+  }) {
     final sampleContent = ExtractedContent(
       sourcePath: '/storage/emulated/0/Download/IMG_20260314.pdf',
       fileName: 'IMG_20260314.pdf',
@@ -234,23 +378,90 @@ class FilenameGenerationService {
       content: sampleContent,
       classification: sampleClass,
       preferences: preferences,
+      personalizationOverride: personalizationStore,
     ).recommendedFileName;
+  }
+
+  static const Set<String> _trimmableSubjectConnectors = {
+    'and',
+    'of',
+    'the',
+    'in',
+    'for',
+    'to',
+    'with',
+    'design',
+    'analysis',
+  };
+
+  List<String> _stripTrailingOverlap(
+    List<String> subjectTokens,
+    List<String> typeTokens,
+  ) {
+    if (subjectTokens.isEmpty || typeTokens.isEmpty) return subjectTokens;
+    final out = List<String>.from(subjectTokens);
+    // Strip exact trailing overlap with typeTokens (e.g. "... Question Bank" + "Question_Bank").
+    if (out.length >= typeTokens.length) {
+      final tail = out.sublist(out.length - typeTokens.length);
+      var match = true;
+      for (var i = 0; i < typeTokens.length; i++) {
+        if (tail[i].toLowerCase() != typeTokens[i].toLowerCase()) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        out.removeRange(out.length - typeTokens.length, out.length);
+        return out;
+      }
+    }
+    return out;
   }
 
   List<String> _buildPrimaryTokens({
     required RenamePreferences preferences,
+    required DocumentSubtype subtype,
+    required DocumentDomain domain,
+    required Map<String, String> structuredFields,
+    required String? subjectRaw,
     required List<String> categoryTokens,
     required List<String> entityTokens,
     required List<String> subjectTokens,
+    required List<String> unitTokens,
+    required List<String> semesterTokens,
     required List<String> typeTokens,
     required String dateStr,
     required List<String> fallbackHeadingTokens,
   }) {
+    // Only suppress noisy e-commerce product names (e.g. headphones model) when a
+    // finance/travel vendor already identifies an invoice/receipt/ticket cleanly.
+    final productFromTable = structuredFields['productName'];
+    final suppressProductNoise = entityTokens.isNotEmpty &&
+        (domain == DocumentDomain.finance || domain == DocumentDomain.travel) &&
+        subtype != DocumentSubtype.examFeeReceipt &&
+        productFromTable != null &&
+        subjectRaw != null &&
+        productFromTable.toLowerCase() == subjectRaw.toLowerCase();
+
+    final effectiveSubjectTokens =
+        suppressProductNoise ? const <String>[] : subjectTokens;
+
+    final includeSemesterInPrimary = semesterTokens.isNotEmpty &&
+        (subtype == DocumentSubtype.labManual ||
+            subtype == DocumentSubtype.labRecord ||
+            subtype == DocumentSubtype.timetable ||
+            subtype == DocumentSubtype.examTimetable ||
+            subtype == DocumentSubtype.syllabus ||
+            subtype == DocumentSubtype.internalAssessment);
+
     final coreIdentity = <String>[
       if (entityTokens.isNotEmpty) ...entityTokens,
-      if (subjectTokens.isNotEmpty &&
-          !_tokensMatch(subjectTokens, entityTokens))
-        ...subjectTokens,
+      if (effectiveSubjectTokens.isNotEmpty &&
+          !_tokensMatch(effectiveSubjectTokens, entityTokens))
+        ...effectiveSubjectTokens,
+      if (unitTokens.isNotEmpty &&
+          !_containsTokens(effectiveSubjectTokens, unitTokens))
+        ...unitTokens,
     ];
     if (coreIdentity.isEmpty && fallbackHeadingTokens.isNotEmpty) {
       coreIdentity.addAll(fallbackHeadingTokens.take(2));
@@ -263,12 +474,14 @@ class FilenameGenerationService {
           if (preferences.includeCategory) ...categoryTokens,
           ...coreIdentity,
           ...typeTokens,
+          if (includeSemesterInPrimary) ...semesterTokens,
         ];
       case NamingStyle.categoryEntityDate:
         return [
           ...categoryTokens,
           ...coreIdentity,
           ...typeTokens,
+          if (includeSemesterInPrimary) ...semesterTokens,
           if (dateStr.isNotEmpty) dateStr,
         ];
       case NamingStyle.customTemplate:
@@ -276,7 +489,7 @@ class FilenameGenerationService {
           template: preferences.customTemplate,
           category: categoryTokens.join(' '),
           entity: entityTokens.join(' '),
-          subject: subjectTokens.join(' '),
+          subject: effectiveSubjectTokens.join(' '),
           type: typeTokens.join(' '),
           date: dateStr,
           fallbackTokens: [...coreIdentity, ...typeTokens],
@@ -288,9 +501,62 @@ class FilenameGenerationService {
           if (preferences.includeCategory) ...categoryTokens,
           ...coreIdentity,
           ...typeTokens,
+          if (includeSemesterInPrimary) ...semesterTokens,
           if (dateStr.isNotEmpty) dateStr,
         ];
     }
+  }
+
+  /// Trims overly verbose middle topic words (or optional trailing date on educational
+  /// files) before dropping essential document type tokens when exceeding [maxLength].
+  List<String> _fitTokensBudget(
+    List<String> tokens, {
+    required int essentialTailCount,
+    required bool hasTrailingDate,
+    required bool preferKeepDateOverSubject,
+    required int maxLength,
+    required String sep,
+  }) {
+    final fullTail = essentialTailCount + (hasTrailingDate ? 1 : 0);
+    if (tokens.length <= fullTail + 1) return tokens;
+    if (tokens.join(sep).length <= maxLength) return tokens;
+
+    // For non-finance/travel files (e.g. NPTEL Hall Ticket / Study Notes), if
+    // entity + subject + type fits cleanly without the trailing date, drop date
+    // before truncating core course/subject words.
+    if (hasTrailingDate && !preferKeepDateOverSubject) {
+      final withoutDate = tokens.sublist(0, tokens.length - 1);
+      if (withoutDate.join(sep).length <= maxLength) {
+        return withoutDate;
+      }
+    }
+
+    final activeTailCount =
+        hasTrailingDate && !preferKeepDateOverSubject ? essentialTailCount : fullTail;
+    final activeTokens = hasTrailingDate && !preferKeepDateOverSubject
+        ? tokens.sublist(0, tokens.length - 1)
+        : tokens;
+
+    if (activeTokens.length <= activeTailCount + 1) return activeTokens;
+
+    final headCount = activeTokens.length - activeTailCount;
+    final head = List<String>.from(activeTokens.take(headCount));
+    final tail = activeTokens.skip(headCount).toList();
+
+    // 1. Drop low-information connector words in head first.
+    head.removeWhere(
+      (t) =>
+          head.length > 1 &&
+          _trimmableSubjectConnectors.contains(t.toLowerCase()),
+    );
+    final combined = [...head, ...tail];
+    if (combined.join(sep).length <= maxLength) return combined;
+
+    // 2. If head is still too long, trim middle/trailing head words while keeping at least 1 head word.
+    while (head.length > 1 && [...head, ...tail].join(sep).length > maxLength) {
+      head.removeLast();
+    }
+    return [...head, ...tail];
   }
 
   List<String> _expandTemplate({
@@ -304,7 +570,8 @@ class FilenameGenerationService {
   }) {
     var expanded = template;
     expanded = expanded.replaceAll('{category}', category);
-    expanded = expanded.replaceAll('{entity}', entity.isNotEmpty ? entity : subject);
+    expanded =
+        expanded.replaceAll('{entity}', entity.isNotEmpty ? entity : subject);
     expanded = expanded.replaceAll('{subject}', subject);
     expanded = expanded.replaceAll('{type}', type);
     expanded = expanded.replaceAll('{date}', date);
@@ -323,11 +590,21 @@ class FilenameGenerationService {
     return a.join(' ').toLowerCase() == b.join(' ').toLowerCase();
   }
 
-  String _fallbackBase(SmartRenameClassification cls, DateTime date) {
-    final y = date.year.toString().padLeft(4, '0');
-    final m = date.month.toString().padLeft(2, '0');
-    final d = date.day.toString().padLeft(2, '0');
-    return '${cls.documentTypeLabel}_$y-$m-$d';
+  bool _containsTokens(List<String> haystack, List<String> needle) {
+    if (needle.isEmpty || haystack.isEmpty) return false;
+    final h = haystack.map((e) => e.toLowerCase()).join(' ');
+    final n = needle.map((e) => e.toLowerCase()).join(' ');
+    return h.contains(n);
+  }
+
+  String _fallbackBase(SmartRenameClassification cls, DateTime? date) {
+    if (date != null) {
+      final y = date.year.toString().padLeft(4, '0');
+      final m = date.month.toString().padLeft(2, '0');
+      final d = date.day.toString().padLeft(2, '0');
+      return '${cls.documentTypeLabel}_$y-$m-$d';
+    }
+    return cls.documentTypeLabel;
   }
 
   String _stripExt(String fullName, String ext) {

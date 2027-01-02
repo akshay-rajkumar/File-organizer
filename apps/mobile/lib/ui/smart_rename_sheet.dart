@@ -16,6 +16,7 @@ Future<bool> showSmartRenameSheet({
 
   final renamedTo = await GlassModalSheet.show<String>(
     context: context,
+    useRootNavigator: true,
     detents: const {GlassSheetDetent.fitted},
     surfaceStyle: GlassSurfaceStyle.solid,
     expandedColor: const Color(0xFFF6F6F9),
@@ -91,15 +92,35 @@ class _SmartRenameSingleSheetBody extends StatefulWidget {
 class _SmartRenameSingleSheetBodyState
     extends State<_SmartRenameSingleSheetBody> {
   final TextEditingController _nameController = TextEditingController();
+  final FocusNode _nameFocusNode = FocusNode();
   SmartRenameSuggestion? _suggestion;
   int _selectedVariantIndex = 0;
   bool _initializedInput = false;
   bool _submitting = false;
+  bool _dismissing = false;
+  bool _disposed = false;
 
   @override
   void dispose() {
+    _disposed = true;
+    _nameFocusNode.dispose();
     _nameController.dispose();
     super.dispose();
+  }
+
+  /// Dismisses only this sheet's modal route once with a type-safe [String?]
+  /// result, preventing duplicate pops on rapid taps or post-dispose callbacks.
+  void _dismiss([String? result]) {
+    if (_dismissing || _disposed || !mounted) return;
+    _nameFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+    final route = ModalRoute.of(context);
+    if (route != null && (!route.isActive || !route.isCurrent)) {
+      return;
+    }
+    _dismissing = true;
+    final navigator = route?.navigator ?? Navigator.of(context);
+    navigator.pop<String?>(result);
   }
 
   void _syncSuggestion(SmartRenameSuggestion s) {
@@ -119,7 +140,13 @@ class _SmartRenameSingleSheetBodyState
 
   Future<void> _confirmRename() async {
     final suggestion = _suggestion;
-    if (suggestion == null || !suggestion.isSupported || _submitting) return;
+    if (suggestion == null ||
+        !suggestion.isSupported ||
+        _submitting ||
+        _dismissing ||
+        _disposed) {
+      return;
+    }
     final typedBase = _nameController.text.trim();
     if (typedBase.isEmpty) {
       GlassToast.show(
@@ -133,19 +160,18 @@ class _SmartRenameSingleSheetBodyState
     setState(() => _submitting = true);
     HapticFeedback.mediumImpact();
 
-    final navigator = Navigator.of(context);
     final batch = await widget.controller.smartRename.executeSingleRename(
       suggestion: suggestion,
       desiredBaseOrFullName: typedBase,
       sourceUri: widget.sourceUri,
     );
 
-    if (!mounted) return;
+    if (!mounted || _disposed || _dismissing) return;
     setState(() => _submitting = false);
 
     if (batch != null && batch.completedCount > 0) {
       final renamedTo = batch.operations.first.targetFileName;
-      navigator.pop(renamedTo);
+      _dismiss(renamedTo);
     } else {
       final err = batch?.operations.firstOrNull?.errorMessage ??
           widget.controller.smartRename.lastError ??
@@ -189,7 +215,7 @@ class _SmartRenameSingleSheetBodyState
                       _IosCircleIconButton(
                         icon: CupertinoIcons.xmark,
                         isDark: isDark,
-                        onPressed: () => Navigator.of(context).pop(false),
+                        onPressed: () => _dismiss(),
                       ),
                     ],
                   ),
@@ -211,7 +237,17 @@ class _SmartRenameSingleSheetBodyState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Smart Rename', style: _IosTypography.title(isDark)),
+                  Row(
+                    children: [
+                      Text('Smart Rename', style: _IosTypography.title(isDark)),
+                      const Spacer(),
+                      _IosCircleIconButton(
+                        icon: CupertinoIcons.xmark,
+                        isDark: isDark,
+                        onPressed: () => _dismiss(),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 10),
                   Text(
                     'Could not extract file metadata for "${p.basename(widget.sourcePath)}".',
@@ -219,7 +255,7 @@ class _SmartRenameSingleSheetBodyState
                   ),
                   const SizedBox(height: 16),
                   GlassButton.custom(
-                    onTap: () => Navigator.of(context).pop(false),
+                    onTap: () => _dismiss(),
                     surfaceStyle: GlassSurfaceStyle.solid,
                     color: c.inputFill,
                     size: GlassButtonSize.medium,
@@ -286,7 +322,7 @@ class _SmartRenameSingleSheetBodyState
                     _IosCircleIconButton(
                       icon: CupertinoIcons.xmark,
                       isDark: isDark,
-                      onPressed: () => Navigator.of(context).pop(false),
+                      onPressed: () => _dismiss(),
                     ),
                   ],
                 ),
@@ -307,7 +343,7 @@ class _SmartRenameSingleSheetBodyState
                   ),
                   const SizedBox(height: 16),
                   GlassButton.custom(
-                    onTap: () => Navigator.of(context).pop(false),
+                    onTap: () => _dismiss(),
                     surfaceStyle: GlassSurfaceStyle.solid,
                     color: c.inputFill,
                     size: GlassButtonSize.medium,
@@ -320,7 +356,7 @@ class _SmartRenameSingleSheetBodyState
                     runSpacing: 6,
                     children: [
                       _MutedPill(
-                        label: '${suggestion.confidenceLevel.label} Confidence',
+                        label: suggestion.confidenceLevel.label,
                         bgColor: confBg,
                         fgColor: confFg,
                       ),
@@ -377,6 +413,7 @@ class _SmartRenameSingleSheetBodyState
                       Expanded(
                         child: CupertinoTextField(
                           controller: _nameController,
+                          focusNode: _nameFocusNode,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 12,
@@ -424,7 +461,7 @@ class _SmartRenameSingleSheetBodyState
                       Expanded(
                         child: GlassButton.custom(
                           enabled: !_submitting,
-                          onTap: () => Navigator.of(context).pop(false),
+                          onTap: () => _dismiss(),
                           surfaceStyle: GlassSurfaceStyle.solid,
                           color: c.inputFill,
                           size: GlassButtonSize.medium,

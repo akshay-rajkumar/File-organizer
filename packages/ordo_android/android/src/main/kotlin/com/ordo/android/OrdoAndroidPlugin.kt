@@ -57,6 +57,8 @@ class OrdoAndroidPlugin :
     private lateinit var compressionOps: MediaCompressionOperations
     private lateinit var ocrOps: OcrOperations
     private lateinit var safeRenameOps: SafeRenameOperations
+    private lateinit var pdfPreviewOps: PdfPreviewOperations
+    private lateinit var audioPlayer: AudioPreviewPlayer
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -76,6 +78,8 @@ class OrdoAndroidPlugin :
         compressionOps = MediaCompressionOperations(appContext)
         ocrOps = OcrOperations(appContext)
         safeRenameOps = SafeRenameOperations(appContext)
+        pdfPreviewOps = PdfPreviewOperations(appContext)
+        audioPlayer = AudioPreviewPlayer()
         cachedDeviceProfile = storageOps.getDevicePerformanceProfile()
         val permits = if (cachedDeviceProfile["tier"] == "high") 3 else 2
         thumbSemaphore = Semaphore(permits)
@@ -93,6 +97,7 @@ class OrdoAndroidPlugin :
         progressChannel.setStreamHandler(null)
         progressSink = null
         compressionOps.cancelVideoCompression()
+        audioPlayer.stop()
         ioScope.cancel()
     }
 
@@ -419,6 +424,88 @@ class OrdoAndroidPlugin :
                         }
                     }
                 }
+            }
+            "getStorageVolumes" -> {
+                ioScope.launch {
+                    val vols = storageOps.getStorageVolumes()
+                    withContext(Dispatchers.Main) {
+                        result.success(vols)
+                    }
+                }
+            }
+            "shareFiles" -> {
+                val paths = call.argument<List<String>>("paths") ?: emptyList()
+                ioScope.launch {
+                    when (val outcome = storageOps.shareFiles(paths)) {
+                        OpenFileOutcome.Opened -> withContext(Dispatchers.Main) {
+                            result.success(true)
+                        }
+                        is OpenFileOutcome.Error -> withContext(Dispatchers.Main) {
+                            result.error(outcome.code, outcome.message, null)
+                        }
+                    }
+                }
+            }
+            "getPdfInfo" -> {
+                val path = call.argument<String>("path")?.trim() ?: ""
+                ioScope.launch {
+                    val info = pdfPreviewOps.getPdfInfo(path)
+                    withContext(Dispatchers.Main) {
+                        result.success(info)
+                    }
+                }
+            }
+            "renderPdfPage" -> {
+                val path = call.argument<String>("path")?.trim() ?: ""
+                val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                val maxWidthPx = call.argument<Int>("maxWidthPx") ?: 1080
+                ioScope.launch {
+                    val rendered = thumbSemaphore.withPermit {
+                        pdfPreviewOps.renderPdfPage(path, pageIndex, maxWidthPx)
+                    }
+                    withContext(Dispatchers.Main) {
+                        result.success(rendered)
+                    }
+                }
+            }
+            "prepareAudio" -> {
+                val path = call.argument<String>("path")?.trim() ?: ""
+                ioScope.launch {
+                    val state = audioPlayer.prepare(path)
+                    withContext(Dispatchers.Main) {
+                        result.success(state)
+                    }
+                }
+            }
+            "playAudio" -> {
+                ioScope.launch {
+                    val state = audioPlayer.play()
+                    withContext(Dispatchers.Main) {
+                        result.success(state)
+                    }
+                }
+            }
+            "pauseAudio" -> {
+                ioScope.launch {
+                    val state = audioPlayer.pause()
+                    withContext(Dispatchers.Main) {
+                        result.success(state)
+                    }
+                }
+            }
+            "seekAudio" -> {
+                val posMs = call.argument<Int>("positionMs") ?: 0
+                ioScope.launch {
+                    val state = audioPlayer.seekTo(posMs)
+                    withContext(Dispatchers.Main) {
+                        result.success(state)
+                    }
+                }
+            }
+            "getAudioState" -> result.success(audioPlayer.getState())
+            "stopAudio" -> {
+                audioPlayer.stop()
+                result.success(true)
             }
             else -> result.notImplemented()
         }

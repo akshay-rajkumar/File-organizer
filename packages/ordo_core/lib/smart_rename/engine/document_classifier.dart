@@ -37,6 +37,8 @@ class DocumentClassifier {
     final lowerTitleZone =
         '${signals.titleLines.join(' ')} ${signals.headings.join(' ')}'
             .toLowerCase();
+    final lowerDocTypeHint =
+        (signals.structuredFields['documentType'] ?? '').toLowerCase();
     final lowerFilename = content.fileName.toLowerCase();
     final ext = content.extension.toLowerCase();
 
@@ -52,18 +54,30 @@ class DocumentClassifier {
       var strongHits = 0;
 
       for (final neg in rule.negativeKeywords) {
-        if (lowerText.contains(neg)) {
-          score -= 2.5;
+        if (lowerTitleZone.contains(neg)) {
+          score -= 9.0;
+        } else if (lowerText.contains(neg)) {
+          score -= 4.5;
+        }
+      }
+
+      if (lowerDocTypeHint.isNotEmpty) {
+        final prettyType = rule.typeLabel.replaceAll('_', ' ').toLowerCase();
+        if (lowerDocTypeHint.contains(prettyType) ||
+            prettyType.contains(lowerDocTypeHint)) {
+          score += 3.5;
+          strongHits++;
+          matched.add(prettyType);
         }
       }
 
       for (final phrase in rule.strongPhrases) {
         if (lowerTitleZone.contains(phrase)) {
-          score += 3.8;
+          score += 3.9;
           strongHits++;
           matched.add(phrase);
         } else if (lowerText.contains(phrase)) {
-          score += 2.4;
+          score += 2.6;
           strongHits++;
           matched.add(phrase);
         }
@@ -72,7 +86,7 @@ class DocumentClassifier {
       for (final entry in rule.keywords.entries) {
         final kw = entry.key;
         final w = entry.value;
-        final pat = RegExp(r'\b' + RegExp.escape(kw) + r'\b');
+        final pat = RegExp(r'(?<!\w)' + RegExp.escape(kw) + r'(?!\w)');
         if (pat.hasMatch(lowerTitleZone)) {
           score += w * 1.9;
           matched.add(kw);
@@ -108,26 +122,44 @@ class DocumentClassifier {
         (content.extractionSource == ExtractionSource.imageOcr &&
             lowerFilename.contains('screenshot'));
 
-    // Restraint guard: do not assign specific categories from weak single-token noise.
+    // Restraint guard: reject weak single-token noise or low-density fragments.
     final hasSubstantialMatch = bestRule != null &&
-        bestScore >= 2.2 &&
-        (bestMatchedKeywords.length >= 2 || bestStrongMatches >= 1 || bestScore >= 4.0);
+        bestScore >= 2.3 &&
+        (bestMatchedKeywords.length >= 2 ||
+            bestStrongMatches >= 1 ||
+            bestScore >= 4.0);
 
     if (hasSubstantialMatch) {
       final margin = (bestScore - secondBestScore).clamp(0.0, 5.0);
-      var confidence = 0.34 +
-          math.min(0.38, bestScore * 0.042) +
-          math.min(0.14, bestMatchedKeywords.length * 0.035) +
+      final hasStructuredBoost =
+          signals.structuredFields.containsKey('courseName') ||
+              signals.structuredFields.containsKey('subject') ||
+              signals.structuredFields.containsKey('productName') ||
+              signals.structuredFields.containsKey('eventName') ||
+              signals.structuredFields.containsKey('destination') ||
+              signals.structuredFields.containsKey('unit');
+
+      var confidence = 0.35 +
+          math.min(0.38, bestScore * 0.043) +
+          math.min(0.14, bestMatchedKeywords.length * 0.036) +
           (signals.entity != null ? 0.08 : 0.0) +
-          (signals.documentDate != null ? 0.07 : 0.0) +
+          (hasStructuredBoost ? 0.07 : 0.0) +
+          (signals.documentDate != null ? 0.06 : 0.0) +
           math.min(0.06, margin * 0.02);
 
-      // Single-keyword matches cap strictly at Medium confidence.
+      // Penalize tight near-ties when overall evidence is moderate.
+      if (secondBestScore > 0 && margin < 0.7 && bestScore < 5.5) {
+        confidence -= 0.14;
+      }
+      // Single-keyword matches without strong multi-word anchor cap at Needs Review.
       if (bestMatchedKeywords.length < 2 && bestStrongMatches == 0) {
         confidence = math.min(confidence, 0.68);
       }
       if (!content.hasUsableText) {
         confidence = math.min(confidence, 0.48);
+      }
+      if (isScreenshotFile && signals.isLowTextDensity && bestStrongMatches == 0) {
+        confidence = math.min(confidence, 0.46);
       }
 
       confidence = confidence.clamp(0.15, 0.98);
@@ -139,6 +171,12 @@ class DocumentClassifier {
         content: content,
       );
 
+      final structuredOut = <String, String>{
+        ...signals.structuredFields,
+        if (signals.unit != null) 'unit': signals.unit!,
+        if (signals.semester != null) 'semester': signals.semester!,
+      };
+
       return SmartRenameClassification(
         domain: bestRule.domain,
         subtype: bestRule.subtype,
@@ -149,6 +187,7 @@ class DocumentClassifier {
         documentDate: signals.documentDate,
         dateSourceLabel: signals.dateSourceLabel,
         matchedKeywords: bestMatchedKeywords,
+        structuredFields: structuredOut,
         score: bestScore,
         confidenceScore: confidence,
         confidenceLevel: level,
@@ -157,50 +196,51 @@ class DocumentClassifier {
       );
     }
 
-    // Screenshot fallback with extracted context
+    // Ambiguous / low-context screenshot: stay Unsure and never invent content.modifiedAt!
     if (isScreenshotFile) {
-      final hasContext = signals.entity != null ||
-          signals.subject != null ||
-          signals.keywords.length >= 2;
-      final confidence = hasContext ? 0.58 : 0.38;
+      final hasContext = !signals.isLowTextDensity &&
+          (signals.entity != null ||
+              signals.subject != null ||
+              signals.keywords.length >= 3);
+      final confidence = hasContext ? 0.56 : 0.36;
       return SmartRenameClassification(
         domain: DocumentDomain.general,
         subtype: DocumentSubtype.screenshot,
         categoryLabel: 'Screenshot',
         documentTypeLabel: 'Screenshot',
         entity: signals.entity,
-        subjectOrTopic: signals.subject ??
-            (signals.keywords.isNotEmpty ? signals.keywords.first : null),
-        documentDate: signals.documentDate ?? content.modifiedAt,
-        dateSourceLabel: signals.documentDate != null
-            ? signals.dateSourceLabel
-            : 'file date',
+        subjectOrTopic: hasContext
+            ? (signals.subject ??
+                (signals.keywords.isNotEmpty ? signals.keywords.first : null))
+            : null,
+        documentDate: signals.documentDate,
+        dateSourceLabel:
+            signals.documentDate != null ? signals.dateSourceLabel : null,
         matchedKeywords: signals.keywords.take(3).toList(),
+        structuredFields: signals.structuredFields,
         score: bestScore,
         confidenceScore: confidence,
         confidenceLevel: ConfidenceLevel.fromScore(confidence),
         reason: hasContext
-            ? 'Detected screenshot UI text and date'
-            : 'Limited text in screenshot; using safe date label',
+            ? 'We found readable screen details, so review before renaming.'
+            : 'Limited readable text was found in this screenshot.',
         redactedSensitiveTags: signals.redactedTags,
       );
     }
 
-    // Generic fallback with safe restraint (never hallucinate from noise)
+    // Generic fallback with strict restraint (never hallucinate dates or noisy names).
     final usableTopic = signals.entity ??
         signals.subject ??
-        (signals.keywords.length >= 2 ? signals.keywords.first : null);
+        (!signals.isLowTextDensity && signals.keywords.length >= 3
+            ? signals.keywords.first
+            : null);
     final isEncrypted = content.isEncrypted;
     final hasAnySignal = !isEncrypted && usableTopic != null;
-    final confidence = isEncrypted
-        ? 0.20
-        : (hasAnySignal ? 0.44 : 0.26);
+    final confidence = isEncrypted ? 0.20 : (hasAnySignal ? 0.44 : 0.26);
 
     final fallbackReason = isEncrypted
-        ? 'PDF is encrypted; using safe fallback name'
-        : (content.hasUsableText
-            ? 'Limited recognizable text; using safe descriptive fallback'
-            : 'No readable text extracted; using file date fallback');
+        ? 'This PDF is password-protected.'
+        : 'We couldn\'t identify this document clearly.';
 
     return SmartRenameClassification(
       domain: DocumentDomain.general,
@@ -211,11 +251,11 @@ class DocumentClassifier {
       documentTypeLabel: ext == '.pdf' ? 'Document' : 'File',
       entity: signals.entity,
       subjectOrTopic: usableTopic,
-      documentDate: signals.documentDate ?? content.modifiedAt,
-      dateSourceLabel: signals.documentDate != null
-          ? signals.dateSourceLabel
-          : 'file date',
+      documentDate: signals.documentDate,
+      dateSourceLabel:
+          signals.documentDate != null ? signals.dateSourceLabel : null,
       matchedKeywords: signals.keywords.take(3).toList(),
+      structuredFields: signals.structuredFields,
       score: bestScore,
       confidenceScore: confidence,
       confidenceLevel: ConfidenceLevel.fromScore(confidence),
@@ -230,26 +270,30 @@ class DocumentClassifier {
     required ExtractedSignals signals,
     required ExtractedContent content,
   }) {
-    final parts = <String>[];
-    if (matched.isNotEmpty) {
-      final prettyMatched = matched.take(2).map((w) => '"$w"').join(', ');
-      parts.add('Detected $prettyMatched');
-    } else {
-      parts.add('Matched ${rule.typeLabel.replaceAll('_', ' ')}');
-    }
-    if (signals.entity != null) {
-      parts.add('entity "${signals.entity}"');
-    } else if (signals.subject != null) {
-      parts.add('topic "${signals.subject!.replaceAll('_', ' ')}"');
-    }
-    if (signals.documentDate != null) {
+    final prettyType = rule.typeLabel.replaceAll('_', ' ').toLowerCase();
+    final subject = signals.subject?.replaceAll('_', ' ');
+    final entity = signals.entity;
+    final topicDesc = [
+      if (entity != null) entity,
+      if (subject != null && subject.toLowerCase() != entity?.toLowerCase())
+        subject,
+    ].join(' · ');
+
+    if (topicDesc.isNotEmpty && signals.documentDate != null) {
       final d = signals.documentDate!;
       final iso =
           '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-      parts.add('date $iso');
-    } else if (content.extractionSource == ExtractionSource.filenameOnly) {
-      parts.add('from filename signals');
+      return 'We found $topicDesc and $prettyType details dated $iso in this document.';
     }
-    return parts.join(', ');
+    if (topicDesc.isNotEmpty) {
+      return 'We found $topicDesc and $prettyType details in this document.';
+    }
+    if (matched.isNotEmpty) {
+      return 'We found ${matched.first} and $prettyType details in this file.';
+    }
+    if (content.extractionSource == ExtractionSource.filenameOnly) {
+      return 'Suggested from existing filename details.';
+    }
+    return 'Identified as a $prettyType from file content.';
   }
 }

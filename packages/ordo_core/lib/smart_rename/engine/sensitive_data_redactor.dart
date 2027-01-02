@@ -49,6 +49,31 @@ class SensitiveDataRedactor {
       ),
       replacement: ' ',
     ),
+    // Personal name fields (candidate, student, passenger, customer, recipient, employee)
+    (
+      tag: 'personal_name',
+      pattern: RegExp(
+        r'(?:^\s*(?:name|passenger|guest|patient)\s*[:|\-]|\b(?:candidate\s*name|student\s*name|passenger\s*name|applicant\s*name|customer\s*name|employee\s*name|patient\s*name|beneficiary\s*name|cardholder\s*name|account\s*holder|learner\s*name|submitted\s*by|prepared\s*by|awarded\s+to|hereby\s+certifies\s+that|this\s+certificate\s+is\s+awarded\s+to|this\s+certifies\s+that|full\s*name)\b[\s|:\-]*)[A-Za-z][A-Za-z.\s]{1,42}(?=(?:\r?\n|\||$|successfully|age\b))',
+        caseSensitive: false,
+        multiLine: true,
+      ),
+      replacement: ' ',
+    ),
+    // Academic / application / hall-ticket / payment reference IDs
+    (
+      tag: 'academic_or_ref_id',
+      pattern: RegExp(
+        r'\b(?:roll\s*(?:no|num|number)|reg(?:istration)?\s*(?:no|num|number|id)|enrol?lment\s*(?:no|num|number)|application\s*(?:no|id|number)|candidate\s*id|hall\s*ticket\s*(?:no|number)|employee\s*id|emp\s*id|student\s*id|order\s*id|booking\s*(?:id|ref(?:erence)?)|pnr\s*(?:no|number)?|utr\s*(?:no|number)?|txn\s*(?:id|no)|transaction\s*(?:id|ref|no)|reference\s*(?:no|id)|prn|usn|seat\s*(?:no|number))\b[\s|:#\-]*[A-Za-z0-9\-\/]{4,28}',
+        caseSensitive: false,
+      ),
+      replacement: ' ',
+    ),
+    // NPTEL / MOOC roll codes like NOC26CS44 or NOC26CS150S684702029
+    (
+      tag: 'nptel_roll_id',
+      pattern: RegExp(r'\bNOC\d{2}[A-Z]{2,4}\d{2,}[A-Z0-9]*\b'),
+      replacement: ' ',
+    ),
     // Payment cards (13-19 digits optionally grouped by space or dash)
     (
       tag: 'card_number',
@@ -129,12 +154,24 @@ class SensitiveDataRedactor {
   /// Redacts any sensitive string before placing it in a filename suggestion or reason.
   String redactForFilename(String candidate) {
     final res = redact(candidate);
-    // Also strip standalone 6-12 digit numeric IDs inside short filename tokens unless date-like.
+    // Also strip standalone 6-12 digit numeric IDs or mixed tracking IDs unless date-like.
     var cleaned = res.sanitizedText;
     cleaned = cleaned.replaceAll(
       RegExp(r'\b(?!19\d\d\b|20\d\d\b)\d{6,}\b'),
       ' ',
     );
     return cleaned.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
+
+  /// Returns true if [candidate] looks like PII, a personal identifier, or an unsafe ID.
+  bool containsSensitiveToken(String candidate) {
+    final trimmed = candidate.trim();
+    if (trimmed.isEmpty) return false;
+    final res = redact(trimmed);
+    if (res.hadSensitiveContent) return true;
+    if (RegExp(r'\b(?!19\d\d\b|20\d\d\b)\d{6,}\b').hasMatch(trimmed)) {
+      return true;
+    }
+    return false;
   }
 }

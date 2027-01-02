@@ -216,7 +216,7 @@ void main() {
       expect(singleCls.confidenceLevel, isNot(ConfidenceLevel.high));
     });
 
-    test('handles encrypted PDF safely with low confidence fallback', () {
+    test('handles encrypted PDF safely with plain-language message', () {
       final encrypted = makeContent(
         name: 'Document_Locked',
         ext: '.pdf',
@@ -225,13 +225,98 @@ void main() {
       );
       final cls = classifier.classify(encrypted);
       expect(cls.confidenceLevel, ConfidenceLevel.low);
-      expect(cls.reason.toLowerCase(), contains('encrypted'));
+      expect(cls.confidenceLevel.label, 'Unsure');
+      expect(cls.reason, 'This PDF is password-protected.');
       final suggestion = generator.generate(
         content: encrypted,
         classification: cls,
         preferences: const RenamePreferences(),
       );
       expect(suggestion.recommendedFileName, endsWith('.pdf'));
+    });
+
+    test('differentiates NPTEL certificate, hall ticket, registration, assignment & result cleanly', () {
+      final cert = makeContent(
+        name: 'doc_1',
+        ext: '.pdf',
+        titleLines: ['NPTEL Online Certification'],
+        text: 'NPTEL Online Certification Certificate of Completion Successfully completed the course Programming in Java Elite',
+      );
+      final hallTicket = makeContent(
+        name: 'doc_2',
+        ext: '.pdf',
+        titleLines: ['NPTEL Hall Ticket'],
+        text: 'NPTEL Examination Centre Reporting Time 8:00 AM Admit Card Forenoon Shift Roll Number 1234',
+      );
+      final registration = makeContent(
+        name: 'doc_3',
+        ext: '.pdf',
+        titleLines: ['NPTEL Exam Registration'],
+        text: 'NPTEL Course Registration Details Registered Courses Application Status Registration Fee',
+      );
+      final assignment = makeContent(
+        name: 'doc_4',
+        ext: '.pdf',
+        titleLines: ['NPTEL Assignment Week 4'],
+        text: 'NPTEL Assignment Submission Deadline Problem Set Due',
+      );
+      final result = makeContent(
+        name: 'doc_5',
+        ext: '.pdf',
+        titleLines: ['NPTEL Exam Result'],
+        text: 'NPTEL Score Card Proctored Exam Score 84 Assignment Score Total Score Passed',
+      );
+
+      final sCert = generator.generate(
+        content: cert,
+        classification: classifier.classify(cert),
+        preferences: const RenamePreferences(),
+      );
+      final sHall = generator.generate(
+        content: hallTicket,
+        classification: classifier.classify(hallTicket),
+        preferences: const RenamePreferences(),
+      );
+      final sReg = generator.generate(
+        content: registration,
+        classification: classifier.classify(registration),
+        preferences: const RenamePreferences(),
+      );
+      final sAssign = generator.generate(
+        content: assignment,
+        classification: classifier.classify(assignment),
+        preferences: const RenamePreferences(),
+      );
+      final sResult = generator.generate(
+        content: result,
+        classification: classifier.classify(result),
+        preferences: const RenamePreferences(),
+      );
+
+      expect(sCert.recommendedFileName, 'NPTEL_Course_Certificate.pdf');
+      expect(sHall.recommendedFileName, 'NPTEL_Exam_Hall_Ticket.pdf');
+      expect(sReg.recommendedFileName, 'NPTEL_Exam_Registration.pdf');
+      expect(sAssign.recommendedFileName, 'NPTEL_Assignment.pdf');
+      expect(sResult.recommendedFileName, 'NPTEL_Exam_Result.pdf');
+      expect(sHall.confidenceReason, contains('NPTEL'));
+      expect(sHall.confidenceReason, isNot(contains('Detected "')));
+    });
+
+    test('preserves meaningful existing filename when extraction confidence is low', () {
+      final goodButUnreadable = makeContent(
+        name: 'Spring_Semester_Project_Draft',
+        ext: '.pdf',
+        text: '',
+      );
+      final cls = classifier.classify(goodButUnreadable);
+      expect(cls.confidenceLevel, ConfidenceLevel.low);
+      expect(cls.reason, "We couldn't identify this document clearly.");
+      final suggestion = generator.generate(
+        content: goodButUnreadable,
+        classification: cls,
+        preferences: const RenamePreferences(),
+      );
+      expect(suggestion.recommendedFileName, 'Spring_Semester_Project_Draft.pdf');
     });
   });
 

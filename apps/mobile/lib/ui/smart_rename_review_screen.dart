@@ -1,6 +1,6 @@
 part of 'ordo_mobile_app.dart';
 
-class _SmartRenameReviewScreen extends StatelessWidget {
+class _SmartRenameReviewScreen extends StatefulWidget {
   const _SmartRenameReviewScreen({
     required this.controller,
     required this.directoryTitle,
@@ -11,8 +11,17 @@ class _SmartRenameReviewScreen extends StatelessWidget {
   final String directoryTitle;
   final String directoryPath;
 
+  @override
+  State<_SmartRenameReviewScreen> createState() =>
+      _SmartRenameReviewScreenState();
+}
+
+class _SmartRenameReviewScreenState extends State<_SmartRenameReviewScreen> {
+  final Set<String> _expandedNames = {};
+  final Set<String> _expandedReasons = {};
+
   void _openEditDialog(BuildContext context, SmartRenameSuggestion item) {
-    final sr = controller.smartRename;
+    final sr = widget.controller.smartRename;
     final currentFull = sr.effectiveTargetFileName(item);
     final ext = item.extension;
     final currentBase = ext.isNotEmpty &&
@@ -20,12 +29,15 @@ class _SmartRenameReviewScreen extends StatelessWidget {
         ? currentFull.substring(0, currentFull.length - ext.length)
         : currentFull;
     final textCtrl = TextEditingController(text: currentBase);
-    final isDark = controller.isDarkMode;
-    final c = _IosColors(isDark, reduceTransparency: controller.reduceTransparency);
+    final isDark = widget.controller.isDarkMode;
+    final c = _IosColors(
+      isDark,
+      reduceTransparency: widget.controller.reduceTransparency,
+    );
 
     GlassDialog.show<void>(
       context: context,
-      quality: controller.reduceTransparency ? GlassQuality.minimal : null,
+      quality: widget.controller.reduceTransparency ? GlassQuality.minimal : null,
       settings: c.overlaySettings,
       title: 'Edit Filename',
       content: Padding(
@@ -72,12 +84,12 @@ class _SmartRenameReviewScreen extends StatelessWidget {
   }
 
   Future<void> _executeBatch(BuildContext context) async {
-    final sr = controller.smartRename;
+    final sr = widget.controller.smartRename;
     final count = sr.selectedReviewCount;
     if (count == 0 || sr.isExecuting) return;
 
-    final isDark = controller.isDarkMode;
-    final reduceTransparency = controller.reduceTransparency;
+    final isDark = widget.controller.isDarkMode;
+    final reduceTransparency = widget.controller.reduceTransparency;
     final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
 
     final confirmed = await GlassDialog.show<bool>(
@@ -86,7 +98,7 @@ class _SmartRenameReviewScreen extends StatelessWidget {
       settings: c.overlaySettings,
       title: 'Rename $count ${count == 1 ? 'File' : 'Files'}?',
       message:
-          'Files will stay in $directoryTitle with their original extensions. You can undo this batch anytime from Rename History.',
+          'Files stay in ${widget.directoryTitle} with their original extensions. You can undo this batch anytime from Activity History.',
       actions: [
         GlassDialogAction(
           label: 'Cancel',
@@ -104,12 +116,12 @@ class _SmartRenameReviewScreen extends StatelessWidget {
 
     final batch = await showIosOperationHud<RenameBatchRecord?>(
       context: context,
-      appController: controller,
+      appController: widget.controller,
       activeTitle: 'Renaming...',
       initialTotal: count,
       accentColor: c.accentBlue,
       task: (hud) => sr.executeSelectedBatch(
-        targetDirectory: directoryPath,
+        targetDirectory: widget.directoryPath,
         onProgress: (done, total, current) => hud.updateProgress(
           done,
           total,
@@ -170,7 +182,10 @@ class _SmartRenameReviewScreen extends StatelessWidget {
           label: 'History',
           onPressed: () {
             Navigator.of(context).pop();
-            showRenameHistorySheet(context: context, controller: controller);
+            showRenameHistorySheet(
+              context: context,
+              controller: widget.controller,
+            );
           },
         ),
         GlassDialogAction(
@@ -185,13 +200,14 @@ class _SmartRenameReviewScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = widget.controller;
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, controller.smartRename]),
+      listenable: Listenable.merge([ctrl, ctrl.smartRename]),
       builder: (context, _) {
-        final isDark = controller.isDarkMode;
-        final reduceTransparency = controller.reduceTransparency;
+        final isDark = ctrl.isDarkMode;
+        final reduceTransparency = ctrl.reduceTransparency;
         final c = _IosColors(isDark, reduceTransparency: reduceTransparency);
-        final sr = controller.smartRename;
+        final sr = ctrl.smartRename;
         final items = sr.filteredReviewSuggestions;
         final selectedCount = sr.selectedReviewCount;
         final bottomPad = MediaQuery.paddingOf(context).bottom;
@@ -240,27 +256,38 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                   style: _IosTypography.title(isDark),
                                 ),
                                 Text(
-                                  directoryTitle,
+                                  widget.directoryTitle,
                                   overflow: TextOverflow.ellipsis,
                                   style: _IosTypography.secondary(isDark),
                                 ),
                               ],
                             ),
                           ),
-                          _IosCircleIconButton(
-                            icon: CupertinoIcons.clock,
-                            isDark: isDark,
-                            onPressed: () => showRenameHistorySheet(
-                              context: context,
-                              controller: controller,
+                          if (items.any((e) => e.isSupported))
+                            GestureDetector(
+                              onTap: () => openSmartRenamePreviewSession(
+                                context: context,
+                                controller: ctrl,
+                                items: items
+                                    .where((e) => e.isSupported)
+                                    .toList(growable: false),
+                                initialIndex: 0,
+                                oneByOneMode: true,
+                                onRequestCommitBatch: () =>
+                                    _executeBatch(context),
+                              ),
+                              child: _MutedPill(
+                                label: 'Review 1-by-1',
+                                bgColor: c.aiBg,
+                                fgColor: c.aiFg,
+                              ),
                             ),
-                          ),
                           _IosCircleIconButton(
                             icon: CupertinoIcons.slider_horizontal_3,
                             isDark: isDark,
                             onPressed: () => openRenamePreferencesScreen(
                               context: context,
-                              controller: controller,
+                              controller: ctrl,
                             ),
                           ),
                         ],
@@ -282,7 +309,7 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  'Analyzing ${sr.analysisDone} of ${sr.analysisTotal} files offline...',
+                                  'Analyzing ${sr.analysisDone} of ${sr.analysisTotal} files on-device...',
                                   style: _IosTypography.secondary(isDark),
                                 ),
                               ),
@@ -315,16 +342,20 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                     ? const Color(0xFF1C1C1E)
                                     : const Color(0xFFE5E5EA))
                                 : null,
-                            selectedTextStyle: _IosTypography.button(isDark),
+                            selectedTextStyle: _IosTypography.button(
+                              isDark,
+                              fontSize: 11,
+                            ),
                             unselectedTextStyle: _IosTypography.button(
                               isDark,
+                              fontSize: 11,
                               color: c.secondaryText,
                             ),
                             segments: const [
                               GlassSegment(label: 'All'),
-                              GlassSegment(label: 'High'),
-                              GlassSegment(label: 'Medium'),
-                              GlassSegment(label: 'Low'),
+                              GlassSegment(label: 'Recommended'),
+                              GlassSegment(label: 'Needs Review'),
+                              GlassSegment(label: 'Unsure'),
                             ],
                             selectedIndex: segIdx,
                             onSegmentSelected: (idx) {
@@ -375,7 +406,7 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                     vertical: 4,
                                   ),
                                   child: Text(
-                                    'None',
+                                    'Deselect All',
                                     style: _IosTypography.secondary(isDark),
                                   ),
                                 ),
@@ -406,16 +437,32 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                 16,
                                 0,
                                 16,
-                                selectedCount > 0 ? bottomPad + 98 : bottomPad + 24,
+                                bottomPad + 100,
                               ),
                               itemCount: items.length,
                               itemBuilder: (ctx, i) {
                                 final item = items[i];
                                 final isFirst = i == 0;
                                 final isLast = i == items.length - 1;
-                                final checked =
-                                    sr.reviewSelectedPaths.contains(item.sourcePath);
-                                final targetName = sr.effectiveTargetFileName(item);
+                                final checked = sr.reviewSelectedPaths
+                                    .contains(item.sourcePath);
+                                final targetName =
+                                    sr.effectiveTargetFileName(item);
+                                final nameExpanded =
+                                    _expandedNames.contains(item.sourcePath);
+                                final reasonExpanded =
+                                    _expandedReasons.contains(item.sourcePath);
+                                final ext = item.extension;
+                                final baseText = ext.isNotEmpty &&
+                                        targetName
+                                            .toLowerCase()
+                                            .endsWith(ext.toLowerCase())
+                                    ? targetName.substring(
+                                        0,
+                                        targetName.length - ext.length,
+                                      )
+                                    : targetName;
+
                                 final (confBg, confFg) =
                                     switch (item.confidenceLevel) {
                                   ConfidenceLevel.high =>
@@ -424,6 +471,18 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                     (c.warningBg, c.warningFg),
                                   ConfidenceLevel.low => (c.skipBg, c.skipFg),
                                 };
+
+                                void openPreview() {
+                                  openSmartRenamePreviewSession(
+                                    context: context,
+                                    controller: ctrl,
+                                    items: items,
+                                    initialIndex: i,
+                                    oneByOneMode: false,
+                                    onRequestCommitBatch: () =>
+                                        _executeBatch(context),
+                                  );
+                                }
 
                                 return ClipRRect(
                                   borderRadius: BorderRadius.vertical(
@@ -439,9 +498,13 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                       color: c.cardSurface,
                                       border: Border(
                                         left: BorderSide(
-                                            color: c.cardBorder, width: 0.75),
+                                          color: c.cardBorder,
+                                          width: 0.75,
+                                        ),
                                         right: BorderSide(
-                                            color: c.cardBorder, width: 0.75),
+                                          color: c.cardBorder,
+                                          width: 0.75,
+                                        ),
                                         top: isFirst
                                             ? BorderSide(
                                                 color: c.cardBorder,
@@ -464,142 +527,259 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                                             horizontal: 10,
                                             vertical: 10,
                                           ),
-                                          child: Row(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
-                                              GestureDetector(
-                                                behavior: HitTestBehavior.opaque,
-                                                onTap: !item.isSupported
-                                                    ? null
-                                                    : () {
-                                                        HapticFeedback
-                                                            .selectionClick();
-                                                        sr.toggleReviewSelection(
-                                                          item.sourcePath,
-                                                          !checked,
-                                                        );
-                                                      },
-                                                child: SizedBox(
-                                                  width: 44,
-                                                  height: 44,
-                                                  child: Center(
-                                                    child: AnimatedContainer(
-                                                      duration: const Duration(
-                                                          milliseconds: 140),
-                                                      width: 22,
-                                                      height: 22,
-                                                      decoration: BoxDecoration(
-                                                        shape: BoxShape.circle,
-                                                        color: !item.isSupported
-                                                            ? c.skipBg
-                                                            : (checked
-                                                                ? c.accentBlue
-                                                                : Colors
-                                                                    .transparent),
-                                                        border: Border.all(
-                                                          color: !item.isSupported
-                                                              ? c.cardBorder
-                                                              : (checked
-                                                                  ? c.accentBlue
-                                                                  : c.iconMuted),
-                                                          width: 1.5,
+                                              Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: [
+                                                  GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap: !item.isSupported
+                                                        ? null
+                                                        : () {
+                                                            HapticFeedback
+                                                                .selectionClick();
+                                                            sr.toggleReviewSelection(
+                                                              item.sourcePath,
+                                                              !checked,
+                                                            );
+                                                          },
+                                                    child: SizedBox(
+                                                      width: 48,
+                                                      height: 48,
+                                                      child: Center(
+                                                        child: AnimatedContainer(
+                                                          duration:
+                                                              const Duration(
+                                                            milliseconds: 140,
+                                                          ),
+                                                          width: 22,
+                                                          height: 22,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            shape:
+                                                                BoxShape.circle,
+                                                            color: !item
+                                                                    .isSupported
+                                                                ? c.skipBg
+                                                                : (checked
+                                                                    ? c.accentBlue
+                                                                    : Colors
+                                                                        .transparent),
+                                                            border: Border.all(
+                                                              color: !item
+                                                                      .isSupported
+                                                                  ? c.cardBorder
+                                                                  : (checked
+                                                                      ? c.accentBlue
+                                                                      : c.iconMuted),
+                                                              width: 1.5,
+                                                            ),
+                                                          ),
+                                                          child: checked &&
+                                                                  item
+                                                                      .isSupported
+                                                              ? const Icon(
+                                                                  CupertinoIcons
+                                                                      .check_mark,
+                                                                  size: 12,
+                                                                  color: Colors
+                                                                      .white,
+                                                                )
+                                                              : null,
                                                         ),
                                                       ),
-                                                      child: checked &&
-                                                              item.isSupported
-                                                          ? const Icon(
-                                                              CupertinoIcons
-                                                                  .check_mark,
-                                                              size: 12,
-                                                              color:
-                                                                  Colors.white,
-                                                            )
-                                                          : null,
                                                     ),
                                                   ),
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: GestureDetector(
-                                                  behavior:
-                                                      HitTestBehavior.opaque,
-                                                  onTap: !item.isSupported
-                                                      ? null
-                                                      : () => _openEditDialog(
-                                                            context,
-                                                            item,
-                                                          ),
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        targetName,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: _IosTypography
-                                                            .body(isDark),
+                                                  GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap: openPreview,
+                                                    child: _FileEntryThumb(
+                                                      entry: FileManagerEntry(
+                                                        path: item.sourcePath,
+                                                        name: item
+                                                            .originalFileName,
+                                                        isDirectory: false,
+                                                        extension: item.extension
+                                                            .replaceFirst('.', ''),
+                                                        sizeBytes:
+                                                            item.fileSizeBytes,
+                                                        modifiedAt:
+                                                            item.modifiedAt,
                                                       ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        'from ${item.originalFileName}',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style:
-                                                            _IosTypography.mono(
-                                                          isDark,
-                                                          fontSize: 11.5,
-                                                          color:
-                                                              c.secondaryText,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(height: 4),
-                                                      Text(
-                                                        item.confidenceReason,
-                                                        maxLines: 2,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: _IosTypography
-                                                            .secondary(isDark),
-                                                      ),
-                                                      const SizedBox(height: 6),
-                                                      Wrap(
-                                                        spacing: 6,
+                                                      cleaner: ctrl.cleaner,
+                                                      isDark: isDark,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 10),
+                                                  Expanded(
+                                                    child: GestureDetector(
+                                                      behavior: HitTestBehavior
+                                                          .opaque,
+                                                      onTap: openPreview,
+                                                      child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
                                                         children: [
-                                                          _MutedPill(
-                                                            label: item
-                                                                .confidenceLevel
-                                                                .label,
-                                                            bgColor: confBg,
-                                                            fgColor: confFg,
+                                                          // Suggested filename preserving extension visually
+                                                          Row(
+                                                            children: [
+                                                              Flexible(
+                                                                child: Text(
+                                                                  baseText,
+                                                                  maxLines:
+                                                                      nameExpanded
+                                                                          ? 3
+                                                                          : 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: _IosTypography
+                                                                      .body(
+                                                                          isDark),
+                                                                ),
+                                                              ),
+                                                              if (ext
+                                                                  .isNotEmpty)
+                                                                Text(
+                                                                  ext,
+                                                                  style: _IosTypography
+                                                                      .body(
+                                                                          isDark),
+                                                                ),
+                                                            ],
                                                           ),
-                                                          _MutedPill(
-                                                            label: item
-                                                                .classification
-                                                                .categoryLabel,
-                                                            bgColor:
-                                                                c.categoryBg,
-                                                            fgColor:
-                                                                c.categoryFg,
+                                                          const SizedBox(
+                                                            height: 2,
+                                                          ),
+                                                          Text(
+                                                            '${item.originalFileName} · ${CleanerController.formatBytes(item.fileSizeBytes)}',
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: _IosTypography
+                                                                .secondary(
+                                                                    isDark),
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 6,
+                                                          ),
+                                                          Wrap(
+                                                            spacing: 6,
+                                                            runSpacing: 4,
+                                                            crossAxisAlignment:
+                                                                WrapCrossAlignment
+                                                                    .center,
+                                                            children: [
+                                                              _MutedPill(
+                                                                label: item
+                                                                    .confidenceLevel
+                                                                    .label,
+                                                                bgColor: confBg,
+                                                                fgColor: confFg,
+                                                              ),
+                                                              GestureDetector(
+                                                                onTap: () =>
+                                                                    setState(() {
+                                                                  if (reasonExpanded) {
+                                                                    _expandedReasons
+                                                                        .remove(
+                                                                            item.sourcePath);
+                                                                  } else {
+                                                                    _expandedReasons
+                                                                        .add(
+                                                                            item.sourcePath);
+                                                                  }
+                                                                }),
+                                                                child: Text(
+                                                                  reasonExpanded
+                                                                      ? 'Hide reason'
+                                                                      : 'Why this name?',
+                                                                  style: _IosTypography
+                                                                      .secondary(
+                                                                          isDark)
+                                                                      .copyWith(
+                                                                    color: c
+                                                                        .accentBlue,
+                                                                    fontSize:
+                                                                        11.5,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              if (baseText
+                                                                      .length >
+                                                                  26)
+                                                                GestureDetector(
+                                                                  onTap: () =>
+                                                                      setState(
+                                                                          () {
+                                                                    if (nameExpanded) {
+                                                                      _expandedNames
+                                                                          .remove(
+                                                                              item.sourcePath);
+                                                                    } else {
+                                                                      _expandedNames
+                                                                          .add(
+                                                                              item.sourcePath);
+                                                                    }
+                                                                  }),
+                                                                  child: Text(
+                                                                    nameExpanded
+                                                                        ? 'Less'
+                                                                        : 'Expand',
+                                                                    style: _IosTypography
+                                                                        .secondary(
+                                                                            isDark)
+                                                                        .copyWith(
+                                                                      fontSize:
+                                                                          11.5,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                            ],
                                                           ),
                                                         ],
                                                       ),
-                                                    ],
+                                                    ),
                                                   ),
-                                                ),
+                                                  _IosCircleIconButton(
+                                                    icon: CupertinoIcons.eye,
+                                                    isDark: isDark,
+                                                    onPressed: openPreview,
+                                                  ),
+                                                  if (item.isSupported)
+                                                    _IosCircleIconButton(
+                                                      icon: CupertinoIcons.pencil,
+                                                      isDark: isDark,
+                                                      onPressed: () =>
+                                                          _openEditDialog(
+                                                        context,
+                                                        item,
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
-                                              if (item.isSupported)
-                                                _IosCircleIconButton(
-                                                  icon: CupertinoIcons.pencil,
-                                                  isDark: isDark,
-                                                  onPressed: () =>
-                                                      _openEditDialog(
-                                                    context,
-                                                    item,
+                                              if (reasonExpanded) ...[
+                                                const SizedBox(height: 8),
+                                                Padding(
+                                                  padding: const EdgeInsets.only(
+                                                    left: 58,
+                                                    right: 8,
+                                                  ),
+                                                  child: Text(
+                                                    item.confidenceReason,
+                                                    style: _IosTypography
+                                                        .secondary(isDark),
                                                   ),
                                                 ),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -620,27 +800,33 @@ class _SmartRenameReviewScreen extends StatelessWidget {
                 ),
               ),
             ),
-            if (selectedCount > 0)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: bottomPad + 16,
-                child: GlassButton.custom(
-                  enabled: !sr.isExecuting,
-                  onTap: () => _executeBatch(context),
-                  useOwnLayer: !reduceTransparency,
-                  surfaceStyle: c.floatingSurfaceStyle,
-                  style: GlassButtonStyle.prominent,
-                  tintColor: c.accentBlue,
-                  color: reduceTransparency ? c.accentBlue : null,
-                  size: GlassButtonSize.large,
-                  shape: const LiquidRoundedSuperellipse(borderRadius: 1000),
-                  child: Text(
-                    'Rename Selected ($selectedCount)',
-                    style: _IosTypography.button(isDark, color: Colors.white),
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: bottomPad + 16,
+              child: GlassButton.custom(
+                enabled: selectedCount > 0 && !sr.isExecuting,
+                onTap: () => _executeBatch(context),
+                useOwnLayer: !reduceTransparency,
+                surfaceStyle: c.floatingSurfaceStyle,
+                style: GlassButtonStyle.prominent,
+                tintColor: c.accentBlue,
+                color: selectedCount == 0
+                    ? c.inputFill
+                    : (reduceTransparency ? c.accentBlue : null),
+                size: GlassButtonSize.large,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 1000),
+                child: Text(
+                  selectedCount == 0
+                      ? 'Select Files to Rename'
+                      : 'Rename $selectedCount ${selectedCount == 1 ? 'File' : 'Files'}',
+                  style: _IosTypography.button(
+                    isDark,
+                    color: selectedCount == 0 ? c.secondaryText : Colors.white,
                   ),
                 ),
               ),
+            ),
           ],
         );
       },

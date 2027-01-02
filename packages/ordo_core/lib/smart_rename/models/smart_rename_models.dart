@@ -30,30 +30,53 @@ enum DocumentSubtype {
   salarySlip('Salary_Slip', DocumentDomain.finance),
   studyNotes('Notes', DocumentDomain.education),
   assignment('Assignment', DocumentDomain.education),
+  labManual('Lab_Manual', DocumentDomain.education),
+  labRecord('Lab_Record', DocumentDomain.education),
   examPaper('Exam_Paper', DocumentDomain.education),
+  previousYearPaper('Previous_Year_Paper', DocumentDomain.education),
+  questionBank('Question_Bank', DocumentDomain.education),
+  internalAssessment('Internal_Assessment', DocumentDomain.education),
+  examHallTicket('Exam_Hall_Ticket', DocumentDomain.education),
+  examRegistration('Exam_Registration', DocumentDomain.education),
+  examApplication('Exam_Application', DocumentDomain.education),
+  examTimetable('Exam_Timetable', DocumentDomain.education),
+  examFeeReceipt('Exam_Fee_Receipt', DocumentDomain.education),
+  examResult('Exam_Result', DocumentDomain.education),
   marksheet('Marksheet', DocumentDomain.education),
   timetable('Timetable', DocumentDomain.education),
   syllabus('Syllabus', DocumentDomain.education),
   lectureSlides('Lecture_Slides', DocumentDomain.education),
   certificate('Certificate', DocumentDomain.education),
+  courseCertificate('Course_Certificate', DocumentDomain.education),
+  internshipCertificate('Internship_Certificate', DocumentDomain.professional),
   boardingPass('Boarding_Pass', DocumentDomain.travel),
   flightTicket('Flight_Ticket', DocumentDomain.travel),
+  trainTicket('Train_Ticket', DocumentDomain.travel),
   hotelBooking('Hotel_Booking', DocumentDomain.travel),
   itinerary('Itinerary', DocumentDomain.travel),
+  mapLocation('Map_Location', DocumentDomain.travel),
   resume('Resume', DocumentDomain.professional),
   coverLetter('Cover_Letter', DocumentDomain.professional),
   contract('Contract', DocumentDomain.professional),
   offerLetter('Offer_Letter', DocumentDomain.professional),
+  jobDescription('Job_Description', DocumentDomain.professional),
   meetingNotes('Meeting_Notes', DocumentDomain.professional),
   presentation('Presentation', DocumentDomain.professional),
   codeSnippet('Code_Snippet', DocumentDomain.technology),
+  programmingError('Programming_Error', DocumentDomain.technology),
   architectureDiagram('Architecture_Diagram', DocumentDomain.technology),
+  hackathonProblem('Hackathon_Problem', DocumentDomain.technology),
   logFile('Log', DocumentDomain.technology),
   configFile('Config', DocumentDomain.technology),
   idDocument('ID_Document', DocumentDomain.personal),
   medicalRecord('Medical_Report', DocumentDomain.personal),
   prescription('Prescription', DocumentDomain.personal),
   warranty('Warranty', DocumentDomain.personal),
+  shoppingProduct('Product_Screenshot', DocumentDomain.general),
+  eventAnnouncement('Event_Announcement', DocumentDomain.general),
+  socialPost('Social_Post', DocumentDomain.general),
+  browserArticle('Web_Article', DocumentDomain.general),
+  appInterface('App_Screenshot', DocumentDomain.general),
   screenshot('Screenshot', DocumentDomain.general),
   scannedDocument('Scan', DocumentDomain.general),
   genericDocument('Document', DocumentDomain.general),
@@ -72,9 +95,9 @@ enum DocumentSubtype {
 }
 
 enum ConfidenceLevel {
-  high('High'),
-  medium('Medium'),
-  low('Low');
+  high('Recommended'),
+  medium('Needs Review'),
+  low('Unsure');
 
   const ConfidenceLevel(this.label);
   final String label;
@@ -178,6 +201,59 @@ enum ExtractionSource {
   final String label;
 }
 
+class LayoutBlock {
+  const LayoutBlock({
+    required this.text,
+    this.pageIndex = 0,
+    this.left = 0.0,
+    this.top = 0.0,
+    this.right = 1.0,
+    this.bottom = 1.0,
+    this.height = 0.02,
+    this.isHeaderRegion = false,
+    this.isFooterRegion = false,
+  });
+
+  final String text;
+  final int pageIndex;
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final double height;
+  final bool isHeaderRegion;
+  final bool isFooterRegion;
+
+  double get centerY => (top + bottom) * 0.5;
+  double get width => (right - left).clamp(0.0, 1.0);
+
+  factory LayoutBlock.fromMap(Map<dynamic, dynamic> map) {
+    return LayoutBlock(
+      text: (map['text'] as String?) ?? '',
+      pageIndex: (map['pageIndex'] as num?)?.toInt() ?? 0,
+      left: (map['left'] as num?)?.toDouble() ?? 0.0,
+      top: (map['top'] as num?)?.toDouble() ?? 0.0,
+      right: (map['right'] as num?)?.toDouble() ?? 1.0,
+      bottom: (map['bottom'] as num?)?.toDouble() ?? 1.0,
+      height: (map['height'] as num?)?.toDouble() ?? 0.02,
+      isHeaderRegion: (map['isHeaderRegion'] as bool?) ?? false,
+      isFooterRegion: (map['isFooterRegion'] as bool?) ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'text': text,
+        'pageIndex': pageIndex,
+        'left': left,
+        'top': top,
+        'right': right,
+        'bottom': bottom,
+        'height': height,
+        'isHeaderRegion': isHeaderRegion,
+        'isFooterRegion': isFooterRegion,
+      };
+}
+
 class ExtractedContent {
   const ExtractedContent({
     required this.sourcePath,
@@ -191,6 +267,11 @@ class ExtractedContent {
     this.titleLines = const [],
     this.headings = const [],
     this.ocrBlocks = const [],
+    this.layoutBlocks = const [],
+    this.secondaryTextBlocks = const [],
+    this.metadataFields = const {},
+    this.extractionStagesRun = const ['stage1'],
+    this.processingMs = 0,
     this.pageCount = 0,
     this.isTruncated = false,
     this.isEncrypted = false,
@@ -211,13 +292,19 @@ class ExtractedContent {
   final List<String> titleLines;
   final List<String> headings;
   final List<String> ocrBlocks;
+  final List<LayoutBlock> layoutBlocks;
+  final List<String> secondaryTextBlocks;
+  final Map<String, String> metadataFields;
+  final List<String> extractionStagesRun;
+  final int processingMs;
   final int pageCount;
   final bool isTruncated;
   final bool isEncrypted;
   final bool isUnsupported;
   final String? warningMessage;
 
-  bool get hasUsableText => rawText.trim().isNotEmpty;
+  bool get hasUsableText =>
+      rawText.trim().isNotEmpty || secondaryTextBlocks.isNotEmpty;
 }
 
 class SmartRenameClassification {
@@ -231,6 +318,7 @@ class SmartRenameClassification {
     this.documentDate,
     this.dateSourceLabel,
     this.matchedKeywords = const [],
+    this.structuredFields = const {},
     this.score = 0.0,
     required this.confidenceScore,
     required this.confidenceLevel,
@@ -247,6 +335,7 @@ class SmartRenameClassification {
   final DateTime? documentDate;
   final String? dateSourceLabel;
   final List<String> matchedKeywords;
+  final Map<String, String> structuredFields;
   final double score;
   final double confidenceScore;
   final ConfidenceLevel confidenceLevel;
@@ -256,6 +345,8 @@ class SmartRenameClassification {
 
 enum SuggestionVariant {
   recommended('Recommended'),
+  short('Short'),
+  detailed('Detailed'),
   descriptive('Descriptive'),
   dateBased('Date-based');
 

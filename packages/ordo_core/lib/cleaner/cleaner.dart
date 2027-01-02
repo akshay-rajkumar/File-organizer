@@ -1,5 +1,6 @@
 export 'engine/app_media_scanner.dart';
 export 'engine/cleaner_guard.dart';
+export 'engine/cleanup_history_store.dart';
 export 'engine/folder_space_analyzer.dart';
 export 'engine/global_duplicate_scanner.dart';
 export 'engine/junk_and_clutter_scanner.dart';
