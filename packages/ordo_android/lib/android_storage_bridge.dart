@@ -459,4 +459,123 @@ class AndroidStorageBridge {
         await _channel.invokeMethod<bool>('cancelVideoCompression');
     return cancelled ?? false;
   }
+
+  Future<ExtractedContent> extractFileContent({
+    required String sourcePath,
+    String? sourceUri,
+    String? mimeType,
+    int maxChars = 16000,
+    int maxPages = 3,
+  }) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'extractFileContent',
+      {
+        'sourcePath': sourcePath,
+        'sourceUri': sourceUri,
+        'maxChars': maxChars,
+        'maxPages': maxPages,
+      },
+    );
+    if (raw == null) {
+      return ExtractedContent(
+        sourcePath: sourcePath,
+        fileName: sourcePath.split('/').last,
+        extension: '',
+        fileSizeBytes: 0,
+        modifiedAt: DateTime.now(),
+        extractionSource: ExtractionSource.filenameOnly,
+        mimeType: mimeType,
+        warningMessage: 'Empty native extractor response.',
+      );
+    }
+
+    final srcStr = (raw['extractionSource'] as String?) ?? 'filenameOnly';
+    final source = switch (srcStr) {
+      'pdfEmbeddedText' => ExtractionSource.pdfEmbeddedText,
+      'pdfPageOcr' => ExtractionSource.pdfPageOcr,
+      'imageOcr' => ExtractionSource.imageOcr,
+      'plainText' => ExtractionSource.plainText,
+      'unsupported' => ExtractionSource.unsupported,
+      _ => ExtractionSource.filenameOnly,
+    };
+
+    return ExtractedContent(
+      sourcePath: (raw['sourcePath'] as String?) ?? sourcePath,
+      fileName: (raw['fileName'] as String?) ?? sourcePath.split('/').last,
+      extension: (raw['extension'] as String?) ?? '',
+      mimeType: mimeType,
+      fileSizeBytes: (raw['fileSizeBytes'] as num?)?.toInt() ?? 0,
+      modifiedAt: DateTime.fromMillisecondsSinceEpoch(
+        (raw['modifiedAtMs'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch,
+      ),
+      extractionSource: source,
+      rawText: (raw['rawText'] as String?) ?? '',
+      titleLines: (raw['titleLines'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      headings: (raw['headings'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      ocrBlocks: (raw['ocrBlocks'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      pageCount: (raw['pageCount'] as num?)?.toInt() ?? 0,
+      isTruncated: (raw['isTruncated'] as bool?) ?? false,
+      isEncrypted: (raw['isEncrypted'] as bool?) ?? false,
+      isUnsupported: (raw['isUnsupported'] as bool?) ?? false,
+      warningMessage: raw['warningMessage'] as String?,
+    );
+  }
+
+  Future<bool> canRenameDirectly(
+    String sourcePath, {
+    String? sourceUri,
+  }) async {
+    final can = await _channel.invokeMethod<bool>(
+      'canRenameDirectly',
+      {
+        'sourcePath': sourcePath,
+        'sourceUri': sourceUri,
+      },
+    );
+    return can ?? false;
+  }
+
+  Future<SafeRenameOutcome> safeRenameFile(SafeRenameRequest request) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'safeRenameFile',
+      {
+        'sourcePath': request.sourcePath,
+        'sourceUri': request.sourceUri,
+        'newFileName': request.newFileName,
+        'expectedFileSizeBytes': request.expectedFileSizeBytes,
+      },
+    );
+    final fallbackOld = request.sourcePath.split('/').last;
+    if (raw == null) {
+      return SafeRenameOutcome(
+        success: false,
+        sourcePath: request.sourcePath,
+        oldFileName: fallbackOld,
+        newFileName: request.newFileName,
+        errorCode: 'EMPTY_RESPONSE',
+        errorMessage: 'Empty native safe rename response.',
+      );
+    }
+    return SafeRenameOutcome(
+      success: (raw['success'] as bool?) ?? false,
+      sourcePath: (raw['sourcePath'] as String?) ?? request.sourcePath,
+      newPath: raw['newPath'] as String?,
+      sourceUri: raw['sourceUri'] as String?,
+      newUri: raw['newUri'] as String?,
+      oldFileName: (raw['oldFileName'] as String?) ?? fallbackOld,
+      newFileName: (raw['newFileName'] as String?) ?? request.newFileName,
+      mechanism: (raw['mechanism'] as String?) ?? 'android_native',
+      requiresUserConsent: (raw['requiresUserConsent'] as bool?) ?? false,
+      errorCode: raw['errorCode'] as String?,
+      errorMessage: raw['errorMessage'] as String?,
+      fileSizeBytes: (raw['fileSizeBytes'] as num?)?.toInt(),
+    );
+  }
 }

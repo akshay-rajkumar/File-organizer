@@ -226,6 +226,18 @@ class _UnifiedMediaPreviewLightboxState
     );
   }
 
+  Future<void> _handleRename(CleanableItem item) async {
+    await _disposeVideoController();
+    if (!mounted) return;
+    final renamed = await showSmartRenameSheet(
+      context: context,
+      controller: widget.controller,
+      sourcePath: item.path,
+    );
+    if (!renamed || !mounted) return;
+    await _closeLightbox();
+  }
+
   void _handleDetails(CleanableItem item) {
     HapticFeedback.selectionClick();
     _showFileDetailsSheet(
@@ -449,7 +461,10 @@ class _UnifiedMediaPreviewLightboxState
                       selected: selected,
                       accentBlue: c.accentBlue,
                       destructiveRed: const Color(0xFFFF453A),
+                      canSmartRename: SmartRenameRuleCatalog
+                          .isSupportedExtension(p.extension(current.path)),
                       onToggleSelect: () => _toggleSelect(current),
+                      onSmartRename: () => _handleRename(current),
                       onCompress: () => _handleCompress(current),
                       onOpenWith: () => _handleOpenWith(current),
                       onDetails: () => _handleDetails(current),
@@ -888,7 +903,9 @@ class _LightboxFloatingDock extends StatelessWidget {
     required this.selected,
     required this.accentBlue,
     required this.destructiveRed,
+    required this.canSmartRename,
     required this.onToggleSelect,
+    required this.onSmartRename,
     required this.onCompress,
     required this.onOpenWith,
     required this.onDetails,
@@ -899,7 +916,9 @@ class _LightboxFloatingDock extends StatelessWidget {
   final bool selected;
   final Color accentBlue;
   final Color destructiveRed;
+  final bool canSmartRename;
   final VoidCallback onToggleSelect;
+  final VoidCallback onSmartRename;
   final VoidCallback onCompress;
   final VoidCallback onOpenWith;
   final VoidCallback onDetails;
@@ -929,6 +948,13 @@ class _LightboxFloatingDock extends StatelessWidget {
             color: selected ? accentBlue : Colors.white,
             onTap: onToggleSelect,
           ),
+          if (canSmartRename)
+            _DockActionButton(
+              icon: CupertinoIcons.wand_stars,
+              label: 'Rename',
+              color: Colors.white,
+              onTap: onSmartRename,
+            ),
           _DockActionButton(
             icon: CupertinoIcons.arrow_down_right_arrow_up_left,
             label: 'Compress',

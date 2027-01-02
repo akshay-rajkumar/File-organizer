@@ -31,3 +31,9 @@
 -keep class androidx.media3.effect.** { *; }
 -keep class androidx.exifinterface.media.** { *; }
 -dontwarn androidx.media3.**
+
+# Bundled Google ML Kit Text Recognition
+-keep class com.google.mlkit.** { *; }
+-keepclassmembers class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**

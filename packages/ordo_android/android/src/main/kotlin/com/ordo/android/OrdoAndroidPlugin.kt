@@ -1,8 +1,10 @@
 package com.ordo.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
@@ -37,12 +39,14 @@ class OrdoAndroidPlugin :
     MethodChannel.MethodCallHandler,
     EventChannel.StreamHandler,
     ActivityAware,
-    PluginRegistry.RequestPermissionsResultListener {
+    PluginRegistry.RequestPermissionsResultListener,
+    PluginRegistry.ActivityResultListener {
 
     companion object {
         private const val CHANNEL_NAME = "com.ordo.android/storage"
         private const val PROGRESS_CHANNEL_NAME = "com.ordo.android/media_progress"
         private const val REQUEST_CODE_LEGACY_STORAGE = 41031
+        private const val REQUEST_CODE_MEDIASTORE_RENAME_CONSENT = 41032
     }
 
     private lateinit var channel: MethodChannel
@@ -51,14 +55,18 @@ class OrdoAndroidPlugin :
     private lateinit var storageOps: StorageOperations
     private lateinit var photoOps: PhotoOperations
     private lateinit var compressionOps: MediaCompressionOperations
+    private lateinit var ocrOps: OcrOperations
+    private lateinit var safeRenameOps: SafeRenameOperations
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private lateinit var cachedDeviceProfile: Map<String, Any>
     private lateinit var thumbSemaphore: Semaphore
+    private lateinit var ocrSemaphore: Semaphore
 
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingConsentRename: PendingConsentRename? = null
     private var progressSink: EventChannel.EventSink? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -66,9 +74,12 @@ class OrdoAndroidPlugin :
         storageOps = StorageOperations(appContext)
         photoOps = PhotoOperations(appContext)
         compressionOps = MediaCompressionOperations(appContext)
+        ocrOps = OcrOperations(appContext)
+        safeRenameOps = SafeRenameOperations(appContext)
         cachedDeviceProfile = storageOps.getDevicePerformanceProfile()
         val permits = if (cachedDeviceProfile["tier"] == "high") 3 else 2
         thumbSemaphore = Semaphore(permits)
+        ocrSemaphore = Semaphore(if (cachedDeviceProfile["tier"] == "low") 1 else 2)
         ioScope.launch { storageOps.pruneVideoThumbnailCache() }
 
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
@@ -96,20 +107,24 @@ class OrdoAndroidPlugin :
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
+        binding.addActivityResultListener(this)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeRequestPermissionsResultListener(this)
+        activityBinding?.removeActivityResultListener(this)
         activityBinding = null
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
+        binding.addActivityResultListener(this)
     }
 
     override fun onDetachedFromActivity() {
         activityBinding?.removeRequestPermissionsResultListener(this)
+        activityBinding?.removeActivityResultListener(this)
         activityBinding = null
     }
 
@@ -299,6 +314,112 @@ class OrdoAndroidPlugin :
             "cancelVideoCompression" -> {
                 result.success(compressionOps.cancelVideoCompression())
             }
+            "extractFileContent" -> {
+                val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                val sourceUri = call.argument<String>("sourceUri")
+                val maxChars = call.argument<Int>("maxChars") ?: 16000
+                val maxPages = call.argument<Int>("maxPages") ?: 3
+                val isLowRam = (cachedDeviceProfile["tier"] == "low")
+                if (sourcePath.isEmpty()) {
+                    result.error("INVALID_ARGS", "sourcePath cannot be empty.", null)
+                    return
+                }
+                ioScope.launch {
+                    val extracted = ocrSemaphore.withPermit {
+                        ocrOps.extractFileContent(
+                            sourcePath = sourcePath,
+                            sourceUri = sourceUri,
+                            maxChars = maxChars,
+                            maxPages = maxPages,
+                            isLowRamDevice = isLowRam,
+                        )
+                    }
+                    withContext(Dispatchers.Main) {
+                        result.success(extracted)
+                    }
+                }
+            }
+            "canRenameDirectly" -> {
+                val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                val sourceUri = call.argument<String>("sourceUri")
+                ioScope.launch {
+                    val can = safeRenameOps.canRenameDirectly(sourcePath, sourceUri)
+                    withContext(Dispatchers.Main) {
+                        result.success(can)
+                    }
+                }
+            }
+            "safeRenameFile" -> {
+                val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                val sourceUri = call.argument<String>("sourceUri")
+                val newFileName = call.argument<String>("newFileName") ?: ""
+                val expectedSize = (call.argument<Number>("expectedFileSizeBytes"))?.toLong()
+                ioScope.launch {
+                    when (
+                        val outcome = safeRenameOps.safeRenameFile(
+                            sourcePath = sourcePath,
+                            sourceUri = sourceUri,
+                            newFileName = newFileName,
+                            expectedSize = expectedSize,
+                        )
+                    ) {
+                        is SafeRenameOperations.Outcome.Done -> {
+                            withContext(Dispatchers.Main) {
+                                result.success(outcome.payload)
+                            }
+                        }
+                        is SafeRenameOperations.Outcome.NeedsConsent -> {
+                            withContext(Dispatchers.Main) {
+                                val activity = activityBinding?.activity
+                                if (activity == null || pendingConsentRename != null) {
+                                    result.success(
+                                        mapOf(
+                                            "success" to false,
+                                            "sourcePath" to sourcePath,
+                                            "oldFileName" to outcome.oldFileName,
+                                            "newFileName" to outcome.newFileName,
+                                            "requiresUserConsent" to true,
+                                            "errorCode" to "CONSENT_UNAVAILABLE",
+                                            "errorMessage" to "Cannot show rename permission prompt right now.",
+                                        ),
+                                    )
+                                } else {
+                                    pendingConsentRename = PendingConsentRename(
+                                        sourcePath = sourcePath,
+                                        mediaUri = outcome.mediaUri,
+                                        newFileName = outcome.newFileName,
+                                        oldFileName = outcome.oldFileName,
+                                        expectedSize = outcome.expectedSize,
+                                        result = result,
+                                    )
+                                    try {
+                                        activity.startIntentSenderForResult(
+                                            outcome.intentSender,
+                                            REQUEST_CODE_MEDIASTORE_RENAME_CONSENT,
+                                            null,
+                                            0,
+                                            0,
+                                            0,
+                                        )
+                                    } catch (e: IntentSender.SendIntentException) {
+                                        pendingConsentRename = null
+                                        result.success(
+                                            mapOf(
+                                                "success" to false,
+                                                "sourcePath" to sourcePath,
+                                                "oldFileName" to outcome.oldFileName,
+                                                "newFileName" to outcome.newFileName,
+                                                "errorCode" to "INTENT_SENDER_FAILED",
+                                                "errorMessage" to (e.message ?: "Failed to request permission."),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -366,6 +487,39 @@ class OrdoAndroidPlugin :
             }
         }
         pending.success(granted)
+        return true
+    }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ): Boolean {
+        if (requestCode != REQUEST_CODE_MEDIASTORE_RENAME_CONSENT) return false
+        val pending = pendingConsentRename ?: return false
+        pendingConsentRename = null
+
+        if (resultCode != Activity.RESULT_OK) {
+            pending.result.success(
+                mapOf(
+                    "success" to false,
+                    "sourcePath" to pending.sourcePath,
+                    "oldFileName" to pending.oldFileName,
+                    "newFileName" to pending.newFileName,
+                    "requiresUserConsent" to true,
+                    "errorCode" to "CONSENT_DENIED",
+                    "errorMessage" to "User cancelled rename permission prompt.",
+                ),
+            )
+            return true
+        }
+
+        ioScope.launch {
+            val res = safeRenameOps.finishConsentedMediaStoreRename(pending)
+            withContext(Dispatchers.Main) {
+                pending.result.success(res)
+            }
+        }
         return true
     }
 

@@ -98,6 +98,7 @@ class _MediaSideMenuButton extends StatelessWidget {
     required this.onDetails,
     required this.onDelete,
     this.onCompress,
+    this.onSmartRename,
   });
 
   final bool isDark;
@@ -106,6 +107,7 @@ class _MediaSideMenuButton extends StatelessWidget {
   final VoidCallback onDetails;
   final VoidCallback onDelete;
   final VoidCallback? onCompress;
+  final VoidCallback? onSmartRename;
 
   @override
   Widget build(BuildContext context) {
@@ -129,6 +131,25 @@ class _MediaSideMenuButton extends StatelessWidget {
         },
       ),
       items: [
+        if (onSmartRename != null)
+          GlassMenuItem(
+            title: 'Smart Rename',
+            height: 44,
+            icon: Icon(
+              CupertinoIcons.wand_stars,
+              size: 17,
+              color: c.aiFg,
+            ),
+            titleStyle: _IosTypography.button(
+              isDark,
+              fontSize: 14.5,
+              color: c.aiFg,
+            ),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onSmartRename!();
+            },
+          ),
         GlassMenuItem(
           title: 'Open With',
           height: 44,

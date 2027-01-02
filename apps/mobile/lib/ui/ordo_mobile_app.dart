@@ -27,7 +27,10 @@ part 'ios_progress_hud.dart';
 part 'media_compressor_sheet.dart';
 part 'photo_quality_sheet.dart';
 part 'redundant_archive_sheet.dart';
+part 'rename_preferences_screen.dart';
 part 'screenshot_cleaner_sheet.dart';
+part 'smart_rename_review_screen.dart';
+part 'smart_rename_sheet.dart';
 part 'swipe_album_picker_sheet.dart';
 part 'swipe_clean_screen.dart';
 part 'swipe_trash_review_sheet.dart';
@@ -2275,6 +2278,86 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                 ),
                 const SizedBox(height: 14),
 
+                // Smart Rename Discovery Suggestion Banner
+                ListenableBuilder(
+                  listenable: ctrl.smartRename,
+                  builder: (context, _) {
+                    final sr = ctrl.smartRename;
+                    if (!sr.showDiscoveryBanner) {
+                      return const SizedBox.shrink();
+                    }
+                    final discovery = sr.discoveryResult!;
+                    final count = discovery.candidates.length;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: _IosGroupedCard(
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency,
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: ShapeDecoration(
+                                color: c.aiBg,
+                                shape: ContinuousRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                              child: Icon(
+                                CupertinoIcons.wand_stars,
+                                size: 18,
+                                color: c.aiFg,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${CleanerController.pluralize(count, 'file')} could use better names',
+                                    style: _IosTypography.body(isDark),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Clean descriptive names analyzed locally',
+                                    style: _IosTypography.secondary(isDark),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            GestureDetector(
+                              onTap: () => openSmartRenameReviewForPaths(
+                                context: context,
+                                controller: ctrl,
+                                directoryTitle: ctrl.activeFolderName,
+                                directoryPath: discovery.scannedDirectory,
+                                paths: discovery.candidates
+                                    .map((e) => e.path)
+                                    .toList(),
+                              ),
+                              child: _MutedPill(
+                                label: 'Review',
+                                bgColor: c.accentBlue,
+                                fgColor: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            _IosCircleIconButton(
+                              icon: CupertinoIcons.xmark,
+                              isDark: isDark,
+                              onPressed: sr.dismissDiscoveryBanner,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
                 // Scan Results / Preview List
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 240),
@@ -2359,32 +2442,94 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                   'PROPOSED (${filteredOps.length})',
                                   style: _IosTypography.microLabel(isDark),
                                 ),
-                                const Spacer(),
-                                GestureDetector(
-                                  onTap: ctrl.selectAllActionable,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      'Select All',
-                                      style: _IosTypography.secondary(isDark)
-                                          .copyWith(color: c.accentBlue),
-                                    ),
-                                  ),
-                                ),
-                                Text('·', style: _IosTypography.secondary(isDark)),
-                                GestureDetector(
-                                  onTap: ctrl.deselectAll,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      'None',
-                                      style: _IosTypography.secondary(isDark),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        GestureDetector(
+                                          onTap: () {
+                                            final paths = plan
+                                                .actionableOperations
+                                                .map((e) => e.sourcePath)
+                                                .where(
+                                                  (pth) => SmartRenameRuleCatalog
+                                                      .isSupportedExtension(
+                                                    p.extension(pth),
+                                                  ),
+                                                )
+                                                .toList();
+                                            if (paths.isEmpty) {
+                                              GlassToast.show(
+                                                context,
+                                                message:
+                                                    'No supported PDF, image, or text files to rename.',
+                                                type: GlassToastType.info,
+                                              );
+                                              return;
+                                            }
+                                            openSmartRenameReviewForPaths(
+                                              context: context,
+                                              controller: ctrl,
+                                              directoryTitle:
+                                                  ctrl.activeFolderName,
+                                              directoryPath:
+                                                  plan.targetDirectory,
+                                              paths: paths,
+                                            );
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 4,
+                                            ),
+                                            child: Text(
+                                              'Smart Rename',
+                                              style: _IosTypography.secondary(
+                                                      isDark)
+                                                  .copyWith(color: c.aiFg),
+                                            ),
+                                          ),
+                                        ),
+                                        Text('·',
+                                            style: _IosTypography.secondary(
+                                                isDark)),
+                                        GestureDetector(
+                                          onTap: ctrl.selectAllActionable,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 4,
+                                            ),
+                                            child: Text(
+                                              'Select All',
+                                              style: _IosTypography.secondary(
+                                                      isDark)
+                                                  .copyWith(color: c.accentBlue),
+                                            ),
+                                          ),
+                                        ),
+                                        Text('·',
+                                            style: _IosTypography.secondary(
+                                                isDark)),
+                                        GestureDetector(
+                                          onTap: ctrl.deselectAll,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 4,
+                                            ),
+                                            child: Text(
+                                              'None',
+                                              style: _IosTypography.secondary(
+                                                  isDark),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -2479,6 +2624,15 @@ class _IosOrganizeTabState extends State<_IosOrganizeTab> {
                                 controller: ctrl,
                                 operation: op,
                               ),
+                              onSmartRename: SmartRenameRuleCatalog
+                                      .isSupportedExtension(
+                                          p.extension(op.sourcePath))
+                                  ? () => showSmartRenameSheet(
+                                        context: context,
+                                        controller: ctrl,
+                                        sourcePath: op.sourcePath,
+                                      )
+                                  : null,
                             ),
                             if (!isLast)
                               Divider(
@@ -2569,6 +2723,7 @@ class _IosFilePreviewRow extends StatelessWidget {
     required this.onOverrideCategory,
     required this.onDetails,
     required this.onDelete,
+    this.onSmartRename,
   });
 
   final MoveOperation operation;
@@ -2581,6 +2736,7 @@ class _IosFilePreviewRow extends StatelessWidget {
   final ValueChanged<String> onOverrideCategory;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
+  final VoidCallback? onSmartRename;
 
   @override
   Widget build(BuildContext context) {
@@ -2709,6 +2865,25 @@ class _IosFilePreviewRow extends StatelessWidget {
                   },
                 ),
                 items: [
+                  if (onSmartRename != null)
+                    GlassMenuItem(
+                      title: 'Smart Rename',
+                      height: 45,
+                      icon: Icon(
+                        CupertinoIcons.wand_stars,
+                        size: 17,
+                        color: c.aiFg,
+                      ),
+                      titleStyle: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: c.aiFg,
+                      ),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onSmartRename!();
+                      },
+                    ),
                   GlassMenuItem(
                     title: 'Exclude from batch',
                     height: 45,
@@ -3066,8 +3241,67 @@ class _IosHistoryTab extends StatelessWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
           sliver: SliverToBoxAdapter(
-            child: entries.isEmpty
-                ? _IosGroupedCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListenableBuilder(
+                  listenable: controller.smartRename,
+                  builder: (ctx, _) {
+                    final sr = controller.smartRename;
+                    final renameCount = sr.historyBatches.length;
+                    final hasInterrupted = sr.recoveredBatches.isNotEmpty;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: _IosGroupedCard(
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  CupertinoIcons.wand_stars,
+                                  size: 18,
+                                  color: c.aiFg,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Smart Rename History ($renameCount)',
+                                    style: _IosTypography.body(isDark),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () => showRenameHistorySheet(
+                                    context: context,
+                                    controller: controller,
+                                  ),
+                                  child: _MutedPill(
+                                    label: 'View & Undo',
+                                    bgColor: c.aiBg,
+                                    fgColor: c.aiFg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (hasInterrupted) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                'Recovered interrupted rename batch after restart.',
+                                style: _IosTypography.secondary(isDark)
+                                    .copyWith(color: c.warningFg),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                if (entries.isEmpty)
+                  _IosGroupedCard(
                     isDark: isDark,
                     reduceTransparency: reduceTransparency,
                     padding: const EdgeInsets.all(28),
@@ -3086,7 +3320,8 @@ class _IosHistoryTab extends StatelessWidget {
                       ],
                     ),
                   )
-                : _IosGroupedCard(
+                else
+                  _IosGroupedCard(
                     isDark: isDark,
                     reduceTransparency: reduceTransparency,
                     child: Column(
@@ -3172,6 +3407,8 @@ class _IosHistoryTab extends StatelessWidget {
                       ],
                     ),
                   ),
+              ],
+            ),
           ),
         ),
       ],
@@ -3675,6 +3912,71 @@ class _IosSettingsTabState extends State<_IosSettingsTab> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 18),
+
+              Text('SMART RENAME', style: _IosTypography.microLabel(isDark)),
+              const SizedBox(height: 8),
+              ListenableBuilder(
+                listenable: ctrl.smartRename,
+                builder: (ctx, _) {
+                  final sr = ctrl.smartRename;
+                  return GlassGroupedSection(
+                    surfaceStyle: GlassSurfaceStyle.solid,
+                    color: c.cardSurface,
+                    margin: EdgeInsets.zero,
+                    children: [
+                      GlassListTile(
+                        leading: Icon(
+                          CupertinoIcons.wand_stars,
+                          color: c.aiFg,
+                        ),
+                        title: Text(
+                          'Naming Preferences',
+                          style: _IosTypography.body(isDark),
+                        ),
+                        subtitle: Text(
+                          '${sr.preferences.namingStyle.label} · ${sr.previewExample()}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _IosTypography.secondary(isDark),
+                        ),
+                        trailing: Icon(
+                          CupertinoIcons.chevron_forward,
+                          size: 15,
+                          color: c.tertiaryText,
+                        ),
+                        onTap: () => openRenamePreferencesScreen(
+                          context: context,
+                          controller: ctrl,
+                        ),
+                      ),
+                      GlassListTile(
+                        leading: Icon(
+                          CupertinoIcons.clock,
+                          color: c.iconMuted,
+                        ),
+                        title: Text(
+                          'Rename History & Undo',
+                          style: _IosTypography.body(isDark),
+                        ),
+                        subtitle: Text(
+                          '${sr.historyBatches.length} recorded rename batch(es)',
+                          style: _IosTypography.secondary(isDark),
+                        ),
+                        trailing: Icon(
+                          CupertinoIcons.chevron_forward,
+                          size: 15,
+                          color: c.tertiaryText,
+                        ),
+                        onTap: () => showRenameHistorySheet(
+                          context: context,
+                          controller: ctrl,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 18),
 

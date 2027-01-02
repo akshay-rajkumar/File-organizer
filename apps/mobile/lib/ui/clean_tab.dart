@@ -2148,6 +2148,17 @@ class _CleanSelectableFileRow extends StatelessWidget {
                 _MediaSideMenuButton(
                   isDark: isDark,
                   reduceTransparency: reduceTransparency,
+                  onSmartRename: controller != null &&
+                          !item.isDirectory &&
+                          SmartRenameRuleCatalog.isSupportedExtension(
+                            p.extension(item.path),
+                          )
+                      ? () => showSmartRenameSheet(
+                            context: context,
+                            controller: controller!,
+                            sourcePath: item.path,
+                          )
+                      : null,
                   onOpenWith: onOpenWith!,
                   onCompress: onCompress,
                   onDetails: onDetails!,

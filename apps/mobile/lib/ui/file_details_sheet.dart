@@ -440,6 +440,48 @@ class _FileDetailsSheetBodyState extends State<_FileDetailsSheetBody> {
             const SizedBox(height: 14),
 
             // Bottom Action Row
+            if (SmartRenameRuleCatalog.isSupportedExtension(ext) &&
+                stat != null) ...[
+              GlassButton.custom(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  showSmartRenameSheet(
+                    context: context,
+                    controller: ctrl,
+                    sourcePath: op.sourcePath,
+                  ).then((renamed) {
+                    if (renamed && context.mounted) {
+                      widget.onCloseSheet();
+                    }
+                  });
+                },
+                height: 48,
+                useOwnLayer: false,
+                surfaceStyle: GlassSurfaceStyle.solid,
+                color: c.aiBg,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      CupertinoIcons.wand_stars,
+                      size: 16,
+                      color: c.aiFg,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Smart Rename',
+                      style: _IosTypography.button(
+                        isDark,
+                        fontSize: 14.5,
+                        color: c.aiFg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             if ((AppMediaScanner.isImagePath(op.sourcePath) ||
                     AppMediaScanner.isVideoPath(op.sourcePath)) &&
                 stat != null) ...[

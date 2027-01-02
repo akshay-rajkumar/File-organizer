@@ -12,6 +12,7 @@ import 'package:ordo_android/ordo_android.dart';
 import 'package:ordo_core/ordo_core.dart';
 
 import 'cleaner_controller.dart';
+import 'smart_rename_controller.dart';
 
 class _NoopNotifier implements NotifierPort {
   @override
@@ -53,6 +54,11 @@ class MobileController extends ChangeNotifier {
           storageRootProvider: () => rootStoragePath,
           swipeReviewedFilePath: p.join(_paths.dataDir, 'swipe_reviewed.json'),
         );
+    smartRename = SmartRenameController(
+      storagePaths: _paths,
+      bridge: _bridge,
+      onFilesUpdated: _handleSmartRenamedFiles,
+    );
   }
 
   static const List<AiProvider> supportedMobileProviders = [
@@ -105,6 +111,7 @@ class MobileController extends ChangeNotifier {
   late final HistoryStore _historyStore;
   late final AiClassifier _aiClassifier;
   late final CleanerController cleaner;
+  late final SmartRenameController smartRename;
 
   late RuleConfig _config;
   bool _hasAllFilesAccess = false;
@@ -347,17 +354,61 @@ class MobileController extends ChangeNotifier {
       _syncAppearanceNotifier();
     }
 
+    await smartRename.initialize(deviceTier: _performanceProfile.tier);
     await refreshHistory();
     if (_hasAllFilesAccess) {
       await Future.wait([
         refreshActiveDirectorySummary(),
         cleaner.refreshStorageStats(),
+        smartRename.scanDiscoveryForDirectory(_targetDirectory),
       ]);
     }
   }
 
   void handleMemoryPressure() {
     _bridge.evictAllVideoThumbnailCache();
+    smartRename.evictCachesOnMemoryPressure();
+  }
+
+  Future<void> _handleSmartRenamedFiles(
+    List<({String oldPath, String newPath})> changes,
+  ) async {
+    final map = {for (final c in changes) c.oldPath: c.newPath};
+    final plan = _currentPlan;
+    if (plan != null) {
+      final updatedOps = plan.operations.map((op) {
+        final nextSource = map[op.sourcePath];
+        if (nextSource == null) return op;
+        final nextDest =
+            p.join(p.dirname(op.destinationPath), p.basename(nextSource));
+        return MoveOperation(
+          sourcePath: nextSource,
+          destinationPath: nextDest,
+          category: op.category,
+          action: op.action,
+          reason: op.reason,
+          usedAi: op.usedAi,
+          fileHash: op.fileHash,
+        );
+      }).toList(growable: false);
+
+      for (final entry in map.entries) {
+        if (_selectedSourcePaths.remove(entry.key)) {
+          _selectedSourcePaths.add(entry.value);
+        }
+      }
+      _currentPlan = ExecutionPlan(
+        planId: plan.planId,
+        targetDirectory: plan.targetDirectory,
+        createdAt: plan.createdAt,
+        operations: updatedOps,
+      );
+      _cachedFilteredPlan = null;
+    }
+    if (_hasAllFilesAccess) {
+      unawaited(smartRename.scanDiscoveryForDirectory(_targetDirectory));
+    }
+    notifyListeners();
   }
 
   Future<void> _loadUiPreferences() async {
@@ -516,6 +567,7 @@ class MobileController extends ChangeNotifier {
     _saveUiPreferences();
     notifyListeners();
     await refreshActiveDirectorySummary();
+    unawaited(smartRename.scanDiscoveryForDirectory(_targetDirectory));
   }
 
   Future<List<BrowserFolderEntry>> browseSubdirectories(String dirPath) {

@@ -1,0 +1,19 @@
+# Ordo Smart Rename classification dictionary (offline, extensible).
+# Bundled defaults remain built-in if this file is absent; entries here override or extend them.
+
+known_entities:
+  - Reliance
+  - Tata
+  - Infosys
+  - Coursera
+  - Zerodha
+  - PhonePe
+  - Paytm
+
+subject_keywords:
+  computer architecture: Computer_Architecture
+  discrete math: Discrete_Mathematics
+  cloud computing: Cloud_Computing
+
+weak_filename_patterns:
+  - '^photo_\\d{4}-\\d{2}-\\d{2}.*$'

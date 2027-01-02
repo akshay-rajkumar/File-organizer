@@ -16,6 +16,13 @@ class AndroidStoragePaths {
   String get historyDir => p.join(rootDir, 'history');
   String get aiCacheFilePath => p.join(rootDir, 'ai_cache.json');
   String get uiPreferencesFilePath => p.join(rootDir, 'ui_preferences.json');
+  String get renameHistoryDir => p.join(rootDir, 'smart_rename_history');
+  String get renamePreferencesFilePath =>
+      p.join(rootDir, 'rename_preferences.json');
+  String get renameDismissedFilePath =>
+      p.join(rootDir, 'smart_rename_dismissed.json');
+  String get smartRenameRulesFilePath =>
+      p.join(rootDir, 'smart_rename_rules.yaml');
 
   static Future<AndroidStoragePaths> resolve({
     Future<Directory> Function()? supportDirProvider,

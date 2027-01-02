@@ -16,4 +16,5 @@ export 'models/rule_config.dart';
 export 'ports/file_system_adapter.dart';
 export 'ports/notifier_port.dart';
 export 'ports/secret_store_port.dart';
+export 'smart_rename/smart_rename.dart';
 export 'utils/virtual_path.dart';
